@@ -108,6 +108,10 @@ static bool	handle_creation(bool, bool *);
 /* true if -E was specified on command line.  */
 static bool	remove_empty_files = false;
 
+/* Curve: -b was given; an explicit backup suffix (-z or -b SUFFIX) was given. */
+static bool	backup_wanted = false;
+static bool	suffix_given = false;
+
 /* true if -R was specified on command line.  */
 static bool	reverse_flag_specified = false;
 
@@ -210,9 +214,19 @@ main(int argc, char *argv[])
 	if (!Vflag) {
 		if ((v = getenv("PATCH_VERSION_CONTROL")) == NULL)
 			v = getenv("VERSION_CONTROL");
-		if (v != NULL || !posix)
-			backup_type = get_version(v);	/* OK to pass NULL. */
+		backup_type = get_version(v);	/* OK to pass NULL. */
 	}
+	/*
+	 * Curve: like GNU patch, make a backup only when -b is given, so that
+	 * a tree that is patched holds no .orig files.  -V, PATCH_VERSION_CONTROL
+	 * and VERSION_CONTROL then choose the kind of backup (default: numbered
+	 * if numbered backups exist, else simple), and an explicit suffix (-z)
+	 * asks for simple backups.  --posix and POSIXLY_CORRECT change nothing.
+	 */
+	if (!backup_wanted)
+		backup_type = none;
+	else if (suffix_given && backup_type != none)
+		backup_type = simple;
 
 	/* make sure we clean up /tmp in case of disaster */
 	set_signals(0);
@@ -569,8 +583,7 @@ get_some_switches(void)
 	while ((ch = getopt_long(Argc, Argv, options, longopts, NULL)) != -1) {
 		switch (ch) {
 		case 'b':
-			if (backup_type == none)
-				backup_type = numbered_existing;
+			backup_wanted = true;
 			if (optarg == NULL)
 				break;
 			if (verbose)
@@ -579,6 +592,7 @@ get_some_switches(void)
 			/* FALLTHROUGH */
 		case 'z':
 			/* must directly follow 'b' case for backwards compat */
+			suffix_given = true;
 			simple_backup_suffix = xstrdup(optarg);
 			break;
 		case 'B':
