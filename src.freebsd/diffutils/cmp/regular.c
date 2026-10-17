@@ -63,6 +63,7 @@ c_regular(int fd1, const char *file1, off_t skip1, off_t len1,
 	off_t pagemask, off1, off2;
 	size_t pagesize;
 	int dfound;
+	bool limited;
 
 	if (skip1 > len1) {
 		eofmsg(file1);
@@ -84,6 +85,12 @@ c_regular(int fd1, const char *file1, off_t skip1, off_t len1,
 	off2 = ROUNDPAGE(skip2);
 
 	length = MIN(len1, len2);
+	/*
+	 * Curve: with a byte limit that is not beyond the shorter file, the
+	 * rest of the files is not compared, so a difference in length is
+	 * not an error.
+	 */
+	limited = limit > 0 && limit <= length;
 	if (limit > 0)
 		length = MIN(length, limit);
 
@@ -165,7 +172,7 @@ c_regular(int fd1, const char *file1, off_t skip1, off_t len1,
 	if (sigaction(SIGSEGV, &oact, NULL))
 		err(ERR_EXIT, "sigaction()");
 
-	if (len1 != len2) {
+	if (!limited && len1 != len2) {
 		eofmsg(len1 > len2 ? file2 : file1);
 		return (DIFF_EXIT);
 	}
