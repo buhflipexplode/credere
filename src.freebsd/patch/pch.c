@@ -84,6 +84,8 @@ static char	*best_name(const struct file_name *, bool);
 static char	*posix_name(const struct file_name *, bool);
 static size_t	num_components(const char *);
 static bool	header_gone(const char *);
+static bool	unsafe_name(const char *);
+static char	*hdr_fetchname(const char *, bool *, int);
 static LINENUM	strtolinenum(char *, char **);
 
 /*
@@ -247,6 +249,56 @@ there_is_another_patch(void)
 }
 
 /*
+ * Curve: a name taken from the patch must stay inside the directory that is
+ * being patched: it must not be absolute and must not contain a ".."
+ * component (after -p stripping).  Such a name is ignored, as if the header
+ * had not given one; the user is then asked for a file name, or the patch
+ * is skipped in batch mode.  Names given on the command line, with -d or at
+ * the prompt are not checked.
+ */
+static bool
+unsafe_name(const char *name)
+{
+	const char *c;
+
+	if (*name == '/')
+		return true;
+	for (c = name; *c != '\0'; c++)
+		if ((c == name || c[-1] == '/') && c[0] == '.' && c[1] == '.' &&
+		    (c[2] == '/' || c[2] == '\0'))
+			return true;
+	return false;
+}
+
+static char *
+hdr_fetchname(const char *at, bool *exists, int strip_leading)
+{
+	struct stat st;
+	char *name, *slash;
+
+	name = fetchname(at, exists, strip_leading);
+	if (name != NULL && unsafe_name(name)) {
+		/*
+		 * Without -p, fetchname strips all leading directories but
+		 * puts them back when they exist.  Fall back to the stripped
+		 * name, as GNU patch does.
+		 */
+		slash = strrchr(name, '/');
+		if (strip_leading == 957 && slash != NULL && slash[1] != '\0' &&
+		    !unsafe_name(slash + 1)) {
+			memmove(name, slash + 1, strlen(slash + 1) + 1);
+			*exists = stat(name, &st) == 0;
+			return name;
+		}
+		say("Ignoring unsafe file name %s\n", name);
+		free(name);
+		name = NULL;
+		*exists = false;
+	}
+	return name;
+}
+
+/*
  * Curve: tell whether a header line names no file.  That is the case for the
  * null device and for the time stamp of the Unix epoch, which is what
  * "diff -N" writes for a file that does not exist on that side.  The time
@@ -327,7 +379,7 @@ p4_fetchname(struct file_name *name, char *str)
 	if (h != NULL)
 		*h = '\0';
 
-	name->path = fetchname(str, &name->exists, strippath);
+	name->path = hdr_fetchname(str, &name->exists, strippath);
 }
 
 /* Determine what kind of diff is in the remaining part of the patch file. */
@@ -386,7 +438,7 @@ intuit_diff_type(void)
 			p_indent = indent;	/* assume this for now */
 		}
 		if (!stars_last_line && strnEQ(s, "*** ", 4)) {
-			names[OLD_FILE].path = fetchname(s + 4,
+			names[OLD_FILE].path = hdr_fetchname(s + 4,
 			    &names[OLD_FILE].exists, strippath);
 			names[OLD_FILE].gone = header_gone(s + 4);
 		} else if (strnEQ(s, "--- ", 4)) {
@@ -394,7 +446,7 @@ intuit_diff_type(void)
 			if (piece_of_git && strippath == 957 &&
 			    strnEQ(s, "--- a/", 6))
 				off = 6;
-			names[NEW_FILE].path = fetchname(s + off,
+			names[NEW_FILE].path = hdr_fetchname(s + off,
 			    &names[NEW_FILE].exists, strippath);
 			names[NEW_FILE].gone = header_gone(s + off);
 		} else if (strnEQ(s, "+++ ", 4)) {
@@ -403,11 +455,11 @@ intuit_diff_type(void)
 			if (piece_of_git && strippath == 957 &&
 			    strnEQ(s, "+++ b/", 6))
 				off = 6;
-			names[OLD_FILE].path = fetchname(s + off,
+			names[OLD_FILE].path = hdr_fetchname(s + off,
 			    &names[OLD_FILE].exists, strippath);
 			names[OLD_FILE].gone = header_gone(s + off);
 		} else if (strnEQ(s, "Index:", 6))
-			names[INDEX_FILE].path = fetchname(s + 6,
+			names[INDEX_FILE].path = hdr_fetchname(s + 6,
 			    &names[INDEX_FILE].exists, strippath);
 		else if (strnEQ(s, "Prereq:", 7)) {
 			for (t = s + 7; isspace((unsigned char)*t); t++)
