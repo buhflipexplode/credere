@@ -572,6 +572,8 @@ static void
 get_some_switches(void)
 {
 	const char *options = "b::B:cCd:D:eEfF:i:lnNo:p:r:RstuvV:x:z:";
+	/* Curve: accepted for scripts written for GNU patch; no effect here. */
+	static int binary;
 	static struct option longopts[] = {
 		{"backup",		no_argument,		0,	'b'},
 		{"batch",		no_argument,		0,	't'},
@@ -601,6 +603,7 @@ get_some_switches(void)
 		{"version",		no_argument,		0,	'v'},
 		{"version-control",	required_argument,	0,	'V'},
 		{"posix",		no_argument,		&posix,	1},
+		{"binary",		no_argument,		&binary, 1},
 		{NULL,			0,			0,	0}
 	};
 	int ch;
