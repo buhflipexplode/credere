@@ -172,7 +172,7 @@ enum {
 	VERSION_OPT
 };
 
-#define DIFF_PATH "/usr/bin/diff"
+#define DIFF_PATH "/opt/curve/bin/diff"
 
 #define OPTIONS "3aAeEiL:mTxX"
 static struct option longopts[] = {

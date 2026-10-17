@@ -34,18 +34,18 @@ header () {
 		lines=$lines
 	EOF
 	cat <<- 'EOF'
-		prog=`/usr/bin/basename "$0"`
-		tmp=`/usr/bin/mktemp -d /tmp/gzexeXXXXXXXXXX` || {
-			/bin/echo "$prog: cannot create tmp dir"; exit 1
+		prog=`basename "$0"`
+		tmp=`mktemp -d /tmp/gzexeXXXXXXXXXX` || {
+			echo "$prog: cannot create tmp dir"; exit 1
 		}
-		trap '/bin/rm -rf "$tmp"' 0
-		if /usr/bin/tail +$lines "$0" |
-		    /usr/bin/gzip -dc > "$tmp/$prog" 2> /dev/null; then
-			/bin/chmod u+x "$tmp/$prog"
+		trap 'rm -rf "$tmp"' 0
+		if tail +$lines "$0" |
+		    /opt/curve/bin/gzip -dc > "$tmp/$prog" 2> /dev/null; then
+			chmod u+x "$tmp/$prog"
 			"$tmp/$prog" ${1+"$@"}
 			ret=$?
 		else
-			/bin/echo "$prog: cannot decompress $0"
+			echo "$prog: cannot decompress $0"
 			ret=1
 		fi
 		exit $ret

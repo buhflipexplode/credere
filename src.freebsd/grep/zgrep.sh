@@ -54,7 +54,7 @@ bz*)
 	cattool="/usr/bin/bzcat"
 	;;
 z*)
-	cattool="/usr/bin/zcat"
+	cattool="/opt/curve/bin/zcat"
 	;;
 xz*)
 	cattool="/usr/bin/xzcat"

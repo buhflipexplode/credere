@@ -27,7 +27,7 @@
 
 #include "extern.h"
 
-static char diff_path[] = "/usr/bin/diff";
+static char diff_path[] = "/opt/curve/bin/diff";
 
 #define WIDTH 126
 /*
