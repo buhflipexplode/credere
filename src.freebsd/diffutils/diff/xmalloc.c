@@ -1,85 +1,80 @@
-/* $OpenBSD: xmalloc.c,v 1.10 2019/06/28 05:44:09 deraadt Exp $ */
 /*
- * Author: Tatu Ylonen <ylo@cs.hut.fi>
- * Copyright (c) 1995 Tatu Ylonen <ylo@cs.hut.fi>, Espoo, Finland
- *                    All rights reserved
- * Versions of malloc and friends that check their results, and never return
- * failure (they call fatal if they encounter an error).
+ * SPDX-License-Identifier: 0BSD
  *
- * As far as I am concerned, the code I have written for this software
- * can be used freely for any purpose.  Any derived versions of this
- * software must be clearly marked as such, and if the derived work is
- * incompatible with the protocol description in the RFC file, it must be
- * called by a name other than "ssh" or "Secure Shell".
+ * Copyright (C) 2025 by buhflipexplode <buhflipexplode@proton.me>
+ *
+ * Memory allocation that does not return on failure: each function either
+ * returns usable memory or ends the program with a message and status 1.
  */
 
 #include <err.h>
 #include <stdarg.h>
-#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "xmalloc.h"
 
+/* A request for no bytes still gets a unique, freeable block. */
 void *
 xmalloc(size_t size)
 {
-	void *ptr;
+	void *p;
 
-	if (size == 0)
-		errx(2, "xmalloc: zero size");
-	ptr = malloc(size);
-	if (ptr == NULL)
-		err(2, "xmalloc: allocating %zu bytes", size);
-	return ptr;
+	p = malloc(size != 0 ? size : 1);
+	if (p == NULL)
+		errx(1, "out of memory (%zu bytes)", size);
+	return p;
 }
 
 void *
 xcalloc(size_t nmemb, size_t size)
 {
-	void *ptr;
+	void *p;
 
-	ptr = calloc(nmemb, size);
-	if (ptr == NULL)
-		err(2, "xcalloc: allocating %zu * %zu bytes", nmemb, size);
-	return ptr;
+	if (nmemb == 0 || size == 0)
+		nmemb = size = 1;
+	p = calloc(nmemb, size);
+	if (p == NULL)
+		errx(1, "out of memory (%zu x %zu bytes)", nmemb, size);
+	return p;
 }
 
+/* The multiplication is checked for overflow by reallocarray(). */
 void *
 xreallocarray(void *ptr, size_t nmemb, size_t size)
 {
-	void *new_ptr;
+	void *p;
 
-	new_ptr = reallocarray(ptr, nmemb, size);
-	if (new_ptr == NULL)
-		err(2, "xreallocarray: allocating %zu * %zu bytes",
-		    nmemb, size);
-	return new_ptr;
+	if (nmemb == 0 || size == 0)
+		nmemb = size = 1;
+	p = reallocarray(ptr, nmemb, size);
+	if (p == NULL)
+		errx(1, "out of memory (%zu x %zu bytes)", nmemb, size);
+	return p;
 }
 
 char *
 xstrdup(const char *str)
 {
-	char *cp;
+	char *p;
 
-	if ((cp = strdup(str)) == NULL)
-		err(2, "xstrdup");
-	return cp;
+	p = strdup(str);
+	if (p == NULL)
+		errx(1, "out of memory (string of %zu bytes)", strlen(str));
+	return p;
 }
 
 int
 xasprintf(char **ret, const char *fmt, ...)
 {
 	va_list ap;
-	int i;
+	int n;
 
 	va_start(ap, fmt);
-	i = vasprintf(ret, fmt, ap);
+	n = vasprintf(ret, fmt, ap);
 	va_end(ap);
-
-	if (i == -1)
-		err(2, "xasprintf");
-
-	return i;
+	if (n < 0)
+		errx(1, "out of memory (formatted string)");
+	return n;
 }
