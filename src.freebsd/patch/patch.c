@@ -90,6 +90,7 @@ int		posix = 0;		/* strict POSIX mode? */
 
 static void	reinitialize_almost_everything(void);
 static void	get_some_switches(void);
+static void	prune_empty_dirs(const char *);
 static LINENUM	locate_hunk(LINENUM);
 static void	abort_context_hunk(void);
 static void	rej_line(int, LINENUM);
@@ -448,13 +449,21 @@ main(int argc, char *argv[])
 				 * creation to leave an empty file laying
 				 * around.
 				 */
-				if ((remove_empty_files || remove_file) &&
+				/*
+				 * Curve: the same applies when the header of
+				 * the patch says that the file does not exist
+				 * after the patch (null device or epoch time
+				 * stamp, as "diff -N" writes).
+				 */
+				if ((remove_empty_files || remove_file ||
+				    pch_file_gone(reverse)) &&
 				    stat(realout, &statbuf) == 0 &&
 				    statbuf.st_size == 0) {
 					if (verbose)
 						say("Removing %s (empty after patching).\n",
 						    realout);
 					unlink(realout);
+					prune_empty_dirs(realout);
 				}
 			}
 		}
@@ -529,6 +538,32 @@ reinitialize_almost_everything(void)
 	skip_rest_of_patch = false;
 
 	get_some_switches();
+}
+
+/*
+ * Curve: after a file was removed, remove the directories that it leaves
+ * empty, as far as they are part of the (relative) name.
+ */
+static void
+prune_empty_dirs(const char *path)
+{
+	char	*dir, *s;
+	const char *c;
+
+	if (*path == '/')
+		return;
+	/* A name that leaves the current directory is not touched. */
+	for (c = path; *c != '\0'; c++)
+		if ((c == path || c[-1] == '/') && c[0] == '.' && c[1] == '.' &&
+		    (c[2] == '/' || c[2] == '\0'))
+			return;
+	dir = xstrdup(path);
+	while ((s = strrchr(dir, '/')) != NULL) {
+		*s = '\0';
+		if (*dir == '\0' || rmdir(dir) != 0)
+			break;
+	}
+	free(dir);
 }
 
 /* Process switches and filenames. */

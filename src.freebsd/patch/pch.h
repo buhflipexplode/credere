@@ -34,6 +34,7 @@
 struct file_name {
 	char *path;
 	bool exists;
+	bool gone;	/* the header names no file (null device or epoch) */
 };
 
 extern char	*source_file;
@@ -44,6 +45,7 @@ void		set_hunkmax(void);
 bool		there_is_another_patch(void);
 bool		another_hunk(void);
 bool		pch_swap(void);
+bool		pch_file_gone(bool);
 char		*pfetch(LINENUM);
 size_t		pch_line_len(LINENUM);
 LINENUM		pch_first(void);

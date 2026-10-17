@@ -36,6 +36,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "common.h"
@@ -71,6 +72,9 @@ static char	*bestguess = NULL;	/* guess at correct filename */
 
 char		*source_file;
 
+/* Curve: the header of the patch that was read last names no file. */
+static bool	p_old_gone, p_new_gone;
+
 static void	grow_hunkmax(void);
 static int	intuit_diff_type(void);
 static void	next_intuit_at(off_t, LINENUM);
@@ -79,6 +83,7 @@ static size_t	pgets(bool _do_indent);
 static char	*best_name(const struct file_name *, bool);
 static char	*posix_name(const struct file_name *, bool);
 static size_t	num_components(const char *);
+static bool	header_gone(const char *);
 static LINENUM	strtolinenum(char *, char **);
 
 /*
@@ -241,6 +246,71 @@ there_is_another_patch(void)
 	return true;
 }
 
+/*
+ * Curve: tell whether a header line names no file.  That is the case for the
+ * null device and for the time stamp of the Unix epoch, which is what
+ * "diff -N" writes for a file that does not exist on that side.  The time
+ * stamp has the form "YYYY-MM-DD HH:MM:SS[.fraction] [+-]HHMM" after a tab
+ * (or the ctime form that context diffs use, in local time).
+ */
+static bool
+header_gone(const char *s)
+{
+	struct tm tm;
+	const char *t;
+	int n, hh, mm, y, mo, d, h, mi, sec;
+	long off = 0;
+
+	while (isspace((unsigned char)*s))
+		s++;
+	if (strnEQ(s, _PATH_DEVNULL, sizeof(_PATH_DEVNULL) - 1) &&
+	    (s[sizeof(_PATH_DEVNULL) - 1] == '\0' ||
+	    isspace((unsigned char)s[sizeof(_PATH_DEVNULL) - 1])))
+		return true;
+	if ((t = strchr(s, '\t')) == NULL)
+		return false;
+	t++;
+	if (sscanf(t, "%d-%d-%d %d:%d:%d%n", &y, &mo, &d, &h, &mi, &sec,
+	    &n) != 6) {
+		/* Context diffs may use the form "Thu Jan  1 00:00:00 1970". */
+		memset(&tm, 0, sizeof(tm));
+		tm.tm_isdst = -1;
+		if (strptime(t, "%a %b %e %H:%M:%S %Y", &tm) == NULL)
+			return false;
+		return mktime(&tm) == 0;
+	}
+	t += n;
+	if (*t == '.')
+		for (t++; isdigit((unsigned char)*t); t++)
+			;
+	while (*t == ' ')
+		t++;
+	if ((*t == '+' || *t == '-') && sscanf(t + 1, "%2d%2d", &hh, &mm) == 2) {
+		off = (hh * 60L + mm) * 60L;
+		if (*t == '-')
+			off = -off;
+	}
+	memset(&tm, 0, sizeof(tm));
+	tm.tm_year = y - 1900;
+	tm.tm_mon = mo - 1;
+	tm.tm_mday = d;
+	tm.tm_hour = h;
+	tm.tm_min = mi;
+	tm.tm_sec = sec;
+	return timegm(&tm) - off == 0;
+}
+
+/*
+ * Curve: whether the file that results from the current patch does not
+ * exist.  With "reversed" the patch is applied backwards, so the old name
+ * is the one that counts.
+ */
+bool
+pch_file_gone(bool reversed)
+{
+	return reversed ? p_old_gone : p_new_gone;
+}
+
 static void
 p4_fetchname(struct file_name *name, char *str)
 {
@@ -315,16 +385,18 @@ intuit_diff_type(void)
 			fcl_line = p_input_line;
 			p_indent = indent;	/* assume this for now */
 		}
-		if (!stars_last_line && strnEQ(s, "*** ", 4))
+		if (!stars_last_line && strnEQ(s, "*** ", 4)) {
 			names[OLD_FILE].path = fetchname(s + 4,
 			    &names[OLD_FILE].exists, strippath);
-		else if (strnEQ(s, "--- ", 4)) {
+			names[OLD_FILE].gone = header_gone(s + 4);
+		} else if (strnEQ(s, "--- ", 4)) {
 			size_t off = 4;
 			if (piece_of_git && strippath == 957 &&
 			    strnEQ(s, "--- a/", 6))
 				off = 6;
 			names[NEW_FILE].path = fetchname(s + off,
 			    &names[NEW_FILE].exists, strippath);
+			names[NEW_FILE].gone = header_gone(s + off);
 		} else if (strnEQ(s, "+++ ", 4)) {
 			/* pretend it is the old name */
 			size_t off = 4;
@@ -333,6 +405,7 @@ intuit_diff_type(void)
 				off = 6;
 			names[OLD_FILE].path = fetchname(s + off,
 			    &names[OLD_FILE].exists, strippath);
+			names[OLD_FILE].gone = header_gone(s + off);
 		} else if (strnEQ(s, "Index:", 6))
 			names[INDEX_FILE].path = fetchname(s + 6,
 			    &names[INDEX_FILE].exists, strippath);
@@ -409,6 +482,15 @@ scan_exit:
 		names[OLD_FILE] = names[NEW_FILE];
 		names[NEW_FILE] = tmp;
 	}
+
+	p_old_gone = names[OLD_FILE].gone;
+	p_new_gone = names[NEW_FILE].gone;
+	/*
+	 * Reversing a patch that deletes a file creates it again, even though
+	 * the hunks do not start at line 0.
+	 */
+	if (retval != 0 && reverse && p_new_gone)
+		ok_to_create_file = true;
 
 	/* Invalidated */
 	free(source_file);
