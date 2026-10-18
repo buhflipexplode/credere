@@ -66,7 +66,7 @@ static OPTION const options[] = {
 	{ "-cnewer",	c_newer,	f_newer,	F_TIME_C },
 	{ "-ctime",	c_Xtime,	f_Xtime,	F_TIME_C },
 	{ "-d",		c_depth,	f_depth,	0 },
-// -daystart
+	{ "-daystart",	c_daystart,	f_always_true,	0 },
 	{ "-delete",	c_delete,	f_delete,	0 },
 	{ "-depth",	c_depth,	f_depth,	0 },
 	{ "-empty",	c_empty,	f_empty,	0 },
@@ -81,7 +81,7 @@ static OPTION const options[] = {
 	{ "-follow",	c_follow,	f_always_true,	0 },
 	{ "-fprint",	c_fprint,	f_fprint,	0 },
 	{ "-fprint0",	c_fprint,	f_fprint0,	0 },
-// -fprintf
+	{ "-fprintf",	c_fprintf,	f_fprintf,	0 },
 #if HAVE_STRUCT_STATFS_F_FSTYPENAME
 	{ "-fstype",	c_fstype,	f_fstype,	0 },
 #endif
@@ -149,6 +149,7 @@ static OPTION const options[] = {
 	{ "-quit",	c_simple,	f_quit,		0 },
 	{ "-readable",	c_simple,	f_readable,	0 },
 	{ "-regex",	c_regex,	f_regex,	0 },
+	{ "-regextype",	c_regextype,	f_always_true,	0 },
 	{ "-samefile",	c_samefile,	f_inum,		0 },
 	{ "-size",	c_size,		f_size,		0 },
 	{ "-sparse",	c_sparse,	f_sparse,	0 },
@@ -161,7 +162,7 @@ static OPTION const options[] = {
 	{ "-xattr",	c_simple,	f_xattr,	0 },
 	{ "-xattrname",	c_name,		f_xattrname,	0 },
 	{ "-xdev",	c_xdev,		f_always_true,	0 },
-// -xtype
+	{ "-xtype",	c_type,		f_xtype,	0 },
 };
 
 /*

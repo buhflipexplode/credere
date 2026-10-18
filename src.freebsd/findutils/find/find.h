@@ -132,6 +132,10 @@ typedef struct _plandata {
 		char *_c_data;			/* char pointer */
 		regex_t *_re_data;		/* regex */
 		FILE *_fprint_file;		/* file stream for -fprint */
+		struct {
+			char *_pf_fmt;		/* -printf, -fprintf format */
+			FILE *_pf_file;		/* file stream for -fprintf */
+		} pf;
 	} p_un;
 } PLAN;
 #define	a_data	p_un._a_data
@@ -160,6 +164,8 @@ typedef struct _plandata {
 #define e_psizemax p_un.ex._e_psizemax
 #define e_next p_un.ex._e_next
 #define	fprint_file	p_un._fprint_file
+#define	pf_fmt	p_un.pf._pf_fmt
+#define	pf_file	p_un.pf._pf_file
 
 typedef struct _option {
 	const char *name;		/* option name */

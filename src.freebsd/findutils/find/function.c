@@ -54,6 +54,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 #include <ctype.h>
 
@@ -315,7 +316,7 @@ f_Xtime(PLAN *plan, FTSENT *entry)
 	if (plan->flags & F_EXACTTIME)
 		COMPARE(now - xtime, plan->t_data.tv_sec);
 	else
-		COMPARE((now - xtime + 86400 - 1) / 86400, plan->t_data.tv_sec);
+		COMPARE((now - xtime) / 86400, plan->t_data.tv_sec);
 }
 
 PLAN *
@@ -330,9 +331,26 @@ c_Xtime(OPTION *option, char ***argvp)
 	new = palloc(option);
 	new->t_data.tv_sec = find_parsetime(new, option->name, value);
 	new->t_data.tv_nsec = 0;
-	if (!(new->flags & F_EXACTTIME))
-		TIME_CORRECT(new);
 	return new;
+}
+
+/*
+ * -daystart --
+ *
+ *	Measure the ages of -[acm]min and -[acm]time from the end of today
+ *	instead of from the time find was started.
+ */
+PLAN *
+c_daystart(OPTION *option, char ***argvp __unused)
+{
+	struct tm tm;
+
+	localtime_r(&now, &tm);
+	tm.tm_sec = tm.tm_min = tm.tm_hour = 0;
+	tm.tm_mday++;
+	tm.tm_isdst = -1;
+	now = mktime(&tm);
+	return palloc(option);
 }
 
 /*
@@ -556,6 +574,7 @@ f_exec(PLAN *plan, FTSENT *entry)
 	pid_t pid;
 	int status;
 	char *file;
+	char dirfile[PATH_MAX + 3];
 
 	if (entry == NULL && plan->flags & F_EXECPLUS) {
 		if (plan->e_ppos == plan->e_pbnum)
@@ -570,6 +589,11 @@ f_exec(PLAN *plan, FTSENT *entry)
 		file++;
 	else
 		file = entry->fts_path;
+	if (plan->flags & F_EXECDIR) {
+		/* as GNU find, so that a name with a leading - is not an option */
+		snprintf(dirfile, sizeof(dirfile), "./%s", file);
+		file = dirfile;
+	}
 
 	if (plan->flags & F_EXECPLUS) {
 		if ((plan->e_argv[plan->e_ppos] = strdup(file)) == NULL)
@@ -838,6 +862,38 @@ c_fprint(OPTION *option, char ***argvp)
 	new->fprint_file = fopen(fn, "w");
 	if (new->fprint_file == NULL)
 		err(1, "fprint: cannot create %s", fn);
+
+	return (new);
+}
+
+/*
+ * -fprintf file format functions --
+ *
+ *	Always true, causes information as specified by the format to be
+ *	written to the specified file, as -printf does to standard output.
+ */
+int
+f_fprintf(PLAN *plan, FTSENT *entry)
+{
+	do_printf(plan, entry, plan->pf_file);
+	return 1;
+}
+
+PLAN *
+c_fprintf(OPTION *option, char ***argvp)
+{
+	PLAN *new;
+	char *fn;
+
+	isoutput = 1;
+	ftsoptions &= ~FTS_NOSTAT;
+
+	new = palloc(option);
+	fn = nextarg(option, argvp);
+	new->pf_file = fopen(fn, "w");
+	if (new->pf_file == NULL)
+		err(1, "fprintf: cannot create %s", fn);
+	new->pf_fmt = nextarg(option, argvp);
 
 	return (new);
 }
@@ -1514,7 +1570,7 @@ c_printf(OPTION *option, char ***argvp)
 	ftsoptions &= ~FTS_NOSTAT;
 
 	new = palloc(option);
-	new->c_data = nextarg(option, argvp);
+	new->pf_fmt = nextarg(option, argvp);
 
 	return (new);
 }
@@ -1601,6 +1657,37 @@ c_regex(OPTION *option, char ***argvp)
 	return new;
 }
 
+/*
+ * -regextype type --
+ *
+ *	Always true.  Chooses the syntax of the -regex and -iregex that follow:
+ *	the POSIX basic and extended syntaxes and the names of the programs
+ *	that use one of them.
+ */
+PLAN *
+c_regextype(OPTION *option, char ***argvp)
+{
+	static const char *const basic[] =
+	    { "posix-basic", "emacs", "ed", "sed", "grep", NULL };
+	static const char *const extended[] =
+	    { "posix-extended", "posix-egrep", "egrep", "posix-awk", "awk", NULL };
+	char *type;
+	int i;
+
+	type = nextarg(option, argvp);
+	for (i = 0; basic[i] != NULL; i++)
+		if (strcmp(type, basic[i]) == 0) {
+			regexp_flags &= ~REG_EXTENDED;
+			return palloc(option);
+		}
+	for (i = 0; extended[i] != NULL; i++)
+		if (strcmp(type, extended[i]) == 0) {
+			regexp_flags |= REG_EXTENDED;
+			return palloc(option);
+		}
+	errx(1, "%s: %s: unknown regular expression type", option->name, type);
+}
+
 /* c_simple covers c_prune, c_openparen, c_closeparen, c_not, c_or, c_true, c_false */
 
 PLAN *
@@ -1618,16 +1705,17 @@ c_simple(OPTION *option, char ***argvp __unused)
  *      megabytes, gigabytes, terabytes or petabytes respectively.
  */
 #define	FIND_SIZE	512
-static int divsize = 1;
+#define	size_scale	fl_flags	/* bytes in a unit */
+#define	size_count	fl_notflags	/* n */
 
 int
 f_size(PLAN *plan, FTSENT *entry)
 {
 	off_t size;
 
-	size = divsize ? (entry->fts_statp->st_size + FIND_SIZE - 1) /
-	    FIND_SIZE : entry->fts_statp->st_size;
-	COMPARE(size, plan->o_data);
+	size = (entry->fts_statp->st_size + plan->size_scale - 1) /
+	    plan->size_scale;
+	COMPARE(size, (off_t)plan->size_count);
 }
 
 PLAN *
@@ -1643,11 +1731,16 @@ c_size(OPTION *option, char ***argvp)
 
 	new = palloc(option);
 	endch = 'c';
-	new->o_data = find_parsenum(new, option->name, size_str, &endch);
+	new->size_count = find_parsenum(new, option->name, size_str, &endch);
+	new->size_scale = FIND_SIZE;
 	if (endch != '\0') {
-		divsize = 0;
-
 		switch (endch) {
+		case 'b':                       /* blocks of 512 bytes */
+			scale = FIND_SIZE;
+			break;
+		case 'w':                       /* words of 2 bytes */
+			scale = 0x2LL;
+			break;
 		case 'c':                       /* characters */
 			scale = 0x1LL;
 			break;
@@ -1671,10 +1764,7 @@ c_size(OPTION *option, char ***argvp)
 				option->name, size_str);
 			break;
 		}
-		if (new->o_data > QUAD_MAX / scale)
-			errx(1, "%s: %s: value too large",
-				option->name, size_str);
-		new->o_data *= scale;
+		new->size_scale = scale;
 	}
 	return new;
 }
@@ -1709,29 +1799,54 @@ c_sparse(OPTION *option, char ***argvp __unused)
  *	for block special file, character special file, directory, FIFO,
  *	regular file or whiteout respectively.
  */
+#define	TYPEBIT(m)	(1U << (((m) & S_IFMT) >> 12))
+
 int
 f_type(PLAN *plan, FTSENT *entry)
 {
-	if (plan->m_data == S_IFDIR)
+	if (plan->m_data == TYPEBIT(S_IFDIR))
 		return (entry->fts_info == FTS_D || entry->fts_info == FTS_DC ||
 		    entry->fts_info == FTS_DNR || entry->fts_info == FTS_DOT ||
 		    entry->fts_info == FTS_DP);
 	else
-		return (entry->fts_statp->st_mode & S_IFMT) == plan->m_data;
+		return (plan->m_data & TYPEBIT(entry->fts_statp->st_mode)) != 0;
+}
+
+/*
+ * -xtype c functions --
+ *
+ *	As -type, but for a symbolic link the type of the file it points to
+ *	(with -L, the type of the link itself).  A link that cannot be
+ *	followed is of type l.
+ */
+int
+f_xtype(PLAN *plan, FTSENT *entry)
+{
+	struct stat sb;
+	int r;
+
+	if (ftsoptions & FTS_LOGICAL)
+		r = lstat(entry->fts_accpath, &sb);
+	else if ((r = stat(entry->fts_accpath, &sb)) != 0 &&
+	    (errno == ENOENT || errno == ELOOP))
+		r = lstat(entry->fts_accpath, &sb);
+	return (r == 0 && (plan->m_data & TYPEBIT(sb.st_mode)) != 0);
 }
 
 PLAN *
 c_type(OPTION *option, char ***argvp)
 {
-	char *typestring;
+	char *typestring, *p;
 	PLAN *new;
 	mode_t  mask;
+	unsigned int types = 0;
 
 	typestring = nextarg(option, argvp);
-	if (typestring[0] != 'd')
+	if (strcmp(typestring, "d") != 0 || option->execute == f_xtype)
 		ftsoptions &= ~FTS_NOSTAT;
 
-	switch (typestring[0]) {
+	for (p = typestring; ; p++) {
+	switch (*p) {
 	case 'b':
 		mask = S_IFBLK;
 		break;
@@ -1762,9 +1877,16 @@ c_type(OPTION *option, char ***argvp)
 	default:
 		errx(1, "%s: %s: unknown type", option->name, typestring);
 	}
+	types |= TYPEBIT(mask);
+	if (p[1] != ',')
+		break;
+	p++;
+	}
+	if (p[1] != '\0')
+		errx(1, "%s: %s: unknown type", option->name, typestring);
 
 	new = palloc(option);
-	new->m_data = mask;
+	new->m_data = types;
 	return new;
 }
 
@@ -1999,7 +2121,7 @@ f_quit(PLAN *plan __unused, FTSENT *entry __unused)
 int
 f_readable(PLAN *plan __unused, FTSENT *entry)
 {
-	return (access(entry->fts_path, R_OK) == 0);
+	return (access(entry->fts_accpath, R_OK) == 0);
 }
 
 /* c_readable == c_simple */
@@ -2012,7 +2134,7 @@ f_readable(PLAN *plan __unused, FTSENT *entry)
 int
 f_writable(PLAN *plan __unused, FTSENT *entry)
 {
-	return (access(entry->fts_path, W_OK) == 0);
+	return (access(entry->fts_accpath, W_OK) == 0);
 }
 
 /* c_writable == c_simple */
@@ -2025,7 +2147,7 @@ f_writable(PLAN *plan __unused, FTSENT *entry)
 int
 f_executable(PLAN *plan __unused, FTSENT *entry)
 {
-	return (access(entry->fts_path, X_OK) == 0);
+	return (access(entry->fts_accpath, X_OK) == 0);
 }
 
 /* c_executable == c_simple */

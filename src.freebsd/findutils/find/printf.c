@@ -6,6 +6,7 @@
 
 #include <sys/types.h>
 
+#include <ctype.h>
 #include <err.h>
 #include <errno.h>
 #include <fts.h>
@@ -116,40 +117,57 @@ escape(const char *str, bool *flush, bool *warned)
 	return (tmpstr);
 }
 
-static void
-fp_ctime(FILE *fp, time_t t)
+/* Length of the starting point (command line argument) of entry in its path. */
+static size_t
+startlen(FTSENT *entry)
 {
-	char s[26];
-
-	ctime_r(&t, s);
-	s[24] = '\0';	/* kill newline, though gnu find info silent on issue */
-	fputs(s, fp);
+	while (entry->fts_level > FTS_ROOTLEVEL)
+		entry = entry->fts_parent;
+	return (entry->fts_pathlen);
 }
 
 /*
- * Assumes all times are displayed in UTC rather than local time, gnu find info
- * page silent on the issue.
- *
- * Also assumes that gnu find doesn't support multiple character escape sequences,
- * which it's info page is also silent on.
+ * Times have ten decimals: the nine of the nanoseconds and a zero, as in the
+ * output of GNU find.
  */
 static void
-fp_strftime(FILE *fp, time_t t, char mod)
+fp_ctime(FILE *fp, struct timespec ts)
+{
+	struct tm tm;
+	char s[64];
+
+	localtime_r(&ts.tv_sec, &tm);
+	strftime(s, sizeof(s), "%a %b %e %H:%M:%S", &tm);
+	fprintf(fp, "%s.%09ld0 %d", s, ts.tv_nsec, tm.tm_year + 1900);
+}
+
+/*
+ * Times are displayed in local time.  %T@ is seconds since the epoch (used in
+ * the Linux kernel build), %T+ date and time as 2020-01-01+00:00:00.0000000000
+ * and %TS the seconds with decimals.
+ */
+static void
+fp_strftime(FILE *fp, struct timespec ts, char mod)
 {
 	struct tm tm;
 	char buffer[128];
 	char fmt[3] = "% ";
 
-	/*
-	 * Gnu libc extension we don't yet support -- seconds since epoch
-	 * Used in Linux kernel build, so we kinda have to support it here
-	 */
 	if (mod == '@')	{
-		fprintf(fp, "%ju", (uintmax_t)t);
+		fprintf(fp, "%jd.%09ld0", (intmax_t)ts.tv_sec, ts.tv_nsec);
 		return;
 	}
 
-	gmtime_r(&t, &tm);
+	localtime_r(&ts.tv_sec, &tm);
+	if (mod == 'S') {
+		fprintf(fp, "%02d.%09ld0", tm.tm_sec, ts.tv_nsec);
+		return;
+	}
+	if (mod == '+') {
+		strftime(buffer, sizeof(buffer), "%Y-%m-%d+%H:%M:%S", &tm);
+		fprintf(fp, "%s.%09ld0", buffer, ts.tv_nsec);
+		return;
+	}
 	fmt[1] = mod;
 	if (strftime(buffer, sizeof(buffer), fmt, &tm) == 0)
 		errx(1, "Format bad or data too long for buffer"); /* Can't really happen ??? */
@@ -163,13 +181,16 @@ do_printf(PLAN *plan, FTSENT *entry, FILE *fout)
 	struct stat sb;
 	struct stat *sp;
 	const char *path, *pend;
-	char *all, *fmt;
+	char *all, *fmt, *text;
 	ssize_t ret;
-	int c;
-	bool flush, warned;
+	size_t len, textlen;
+	int c, width, prec;
+	bool flush, warned, left, zero, number;
+	FILE *dest;
 
+	dest = fout;
 	warned = (plan->flags & F_HAS_WARNED) != 0;
-	all = fmt = escape(plan->c_data, &flush, &warned);
+	all = fmt = escape(plan->pf_fmt, &flush, &warned);
 	if (warned)
 		plan->flags |= F_HAS_WARNED;
 	for (c = *fmt++; c; c = *fmt++) {
@@ -178,7 +199,26 @@ do_printf(PLAN *plan, FTSENT *entry, FILE *fout)
 			putc(c, fout);
 			continue;
 		}
-		c = *fmt++;
+		/* flags, field width and precision */
+		left = zero = false;
+		width = 0;
+		prec = -1;
+		for (c = *fmt++; c && strchr("-+ #0", c) != NULL; c = *fmt++) {
+			if (c == '-')
+				left = true;
+			else if (c == '0')
+				zero = true;
+		}
+		for (; isdigit(c); c = *fmt++)
+			width = width * 10 + c - '0';
+		if (c == '.') {
+			prec = 0;
+			for (c = *fmt++; isdigit(c); c = *fmt++)
+				prec = prec * 10 + c - '0';
+		}
+		number = strchr("bdDGiknsSUm", c) != NULL;
+		if (width > 0 || prec >= 0)
+			fout = open_memstream(&text, &textlen);
 		/* Style(9) deviation: case order same as gnu find info doc */
 		switch (c) {
 		case '%':
@@ -202,10 +242,15 @@ do_printf(PLAN *plan, FTSENT *entry, FILE *fout)
 			else
 				fwrite(path, pend - path, 1, fout);
 			break;
-		case 'P': /* file with command line arg rm'd -- HOW? fts_parent? */
-			errx(1, "%%%c is unimplemented", c);
-		case 'H': /* Command line arg -- HOW? */
-			errx(1, "%%%c is unimplemented", c);
+		case 'P': /* file with the starting point removed */
+			path = entry->fts_path + startlen(entry);
+			if (*path == '/')
+				path++;
+			fputs(path, fout);
+			break;
+		case 'H': /* starting point */
+			fwrite(entry->fts_path, 1, startlen(entry), fout);
+			break;
 		case 'g': { /* gid human readable */
 			struct group *gr = getgrgid(sp->st_gid);
 			if (!gr) fprintf(fout, "%u", (unsigned)sp->st_gid);
@@ -241,8 +286,8 @@ do_printf(PLAN *plan, FTSENT *entry, FILE *fout)
 			fprintf(fout, "%ju", (uintmax_t)sp->st_size);
 			break;
 		case 'S': /* sparseness of file */
-			fprintf(fout, "%3.1f",
-			    (float)sp->st_blocks * 512 / (float)sp->st_size);
+			fprintf(fout, "%g",
+			    (double)sp->st_blocks * 512 / (double)sp->st_size);
 			break;
 		case 'd': /* Depth in tree */
 			fprintf(fout, "%ld", (long)entry->fts_level);
@@ -251,7 +296,9 @@ do_printf(PLAN *plan, FTSENT *entry, FILE *fout)
 			fprintf(fout, "%ju", (uintmax_t)sp->st_dev);
 			break;
 		case 'F': /* Filesystem type */
-			errx(1, "%%%c is unimplemented", c);
+			if ((path = f_fstypename(sp->st_dev)) != NULL)
+				fputs(path, fout);
+			break;
 		case 'l': /* object of symbolic link */
 			ret = readlink(entry->fts_accpath, buf, sizeof(buf));
 			if (ret > 0)
@@ -311,35 +358,45 @@ do_printf(PLAN *plan, FTSENT *entry, FILE *fout)
 			}
 			break;
 		case 'a': /* access time ctime */
-			fp_ctime(fout, sp->st_atime);
+			fp_ctime(fout, sp->st_atim);
 			break;
 		case 'A': /* access time with next char strftime format */
-			fp_strftime(fout, sp->st_atime, *fmt++);
+			fp_strftime(fout, sp->st_atim, *fmt++);
 			break;
 		case 'B': /* birth time with next char strftime format */
 			fmt++;
 			break;	/* blank on systems that don't support it */
 		case 'c': /* status change time ctime */
-			fp_ctime(fout, sp->st_ctime);
+			fp_ctime(fout, sp->st_ctim);
 			break;
 		case 'C': /* status change time with next char strftime format */
-			fp_strftime(fout, sp->st_ctime, *fmt++);
+			fp_strftime(fout, sp->st_ctim, *fmt++);
 			break;
 		case 't': /* modification change time ctime */
-			fp_ctime(fout, sp->st_mtime);
+			fp_ctime(fout, sp->st_mtim);
 			break;
 		case 'T': /* modification time with next char strftime format */
-			fp_strftime(fout, sp->st_mtime, *fmt++);
+			fp_strftime(fout, sp->st_mtim, *fmt++);
 			break;
 		case 'Z': /* empty string for compat SELinux context string */
 			break;
-		/* Modifier parsing here, but also need to modify above somehow */
-		case '#': case '-': case '0': case '1': case '2': case '3': case '4':
-		case '5': case '6': case '7': case '8': case '9': case '.':
-			errx(1, "Format modifier %c not yet supported: '%s'", c, all);
 		/* Any FeeeBSD-specific modifications here -- none yet */
 		default:
 			errx(1, "Unknown format %c '%s'", c, all);
+		}
+		if (fout != dest) {
+			/* pad or cut what the directive wrote */
+			fclose(fout);
+			fout = dest;
+			len = textlen;
+			if (prec >= 0 && !number && (size_t)prec < len)
+				len = prec;
+			for (; !left && (size_t)width > len; width--)
+				putc(zero && number ? '0' : ' ', fout);
+			fwrite(text, 1, len, fout);
+			for (; (size_t)width > len; width--)
+				putc(' ', fout);
+			free(text);
 		}
 	}
 	if (flush)

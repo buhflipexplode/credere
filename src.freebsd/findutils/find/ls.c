@@ -73,7 +73,8 @@ printlong(char *name, char *accpath, struct stat *sb)
 	else
 		gname = gr->gr_name;
 
-	(void)printf("%6ju %8"PRId64" ", (uintmax_t)sb->st_ino, sb->st_blocks);
+	(void)printf("%9ju %6ju ", (uintmax_t)sb->st_ino,
+	    (uintmax_t)(sb->st_blocks + 1) / 2);
 	(void)strmode(sb->st_mode, modep);
 	(void)printf("%s %3ju %-*s %-*s ", modep, (uintmax_t)sb->st_nlink,
 	    MAXLOGNAME - 1,
@@ -97,7 +98,7 @@ printtime(time_t ftime)
 	char longstring[80];
 	static time_t lnow;
 	const char *format;
-	static int d_first = -1;
+	static int d_first = 0;
 	struct tm *tm;
 
 #ifdef D_MD_ORDER

@@ -41,8 +41,10 @@
 #include <fts.h>
 #include <locale.h>
 #include <regex.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -60,6 +62,19 @@ int mindepth = -1, maxdepth = -1; /* minimum and maximum depth */
 int regexp_flags = REG_BASIC;	/* use the "basic" regexp by default*/
 int exitstatus;
 volatile sig_atomic_t showinfo = 0;
+
+static char *defpath[] = { ".", NULL };
+
+/*
+ * Whether the argument is a group of options of find (-H, -Ls and so on),
+ * not a primary such as -type, which getopt would split into options.
+ */
+static bool
+isoptions(const char *arg)
+{
+	return (arg[0] == '-' && arg[1] != '\0' &&
+	    strspn(arg + 1, "EHLPXdfsx-") == strlen(arg + 1));
+}
 
 static void usage(void) __dead2;
 static void siginfo_handler(int sig __unused);
@@ -79,7 +94,8 @@ main(int argc, char *argv[])
 	p = start = argv;
 	Hflag = Lflag = 0;
 	ftsoptions = FTS_NOSTAT | FTS_PHYSICAL;
-	while ((ch = getopt(argc, argv, "+EHLPXdf:sx")) != -1)
+	while (optind < argc && isoptions(argv[optind]) &&
+	    (ch = getopt(argc, argv, "+EHLPXdf:sx")) != -1)
 		switch (ch) {
 		case 'E':
 			regexp_flags |= REG_EXTENDED;
@@ -139,8 +155,9 @@ main(int argc, char *argv[])
 	}
 
 	if (p == start)
-		usage();
-	*p = NULL;
+		start = defpath;	/* no starting point: the current directory */
+	else
+		*p = NULL;
 
 	if ((dotfd = open(".", O_RDONLY | O_CLOEXEC, 0)) < 0)
 		ftsoptions |= FTS_NOCHDIR;
