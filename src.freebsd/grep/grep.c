@@ -54,7 +54,7 @@ const char	*errstr[] = {
 	"",
 /* 1*/	"(standard input)",
 /* 2*/	"unknown %s option",
-/* 3*/	"usage: %s [-abcDEFGHhIiLlmnOopqRSsUVvwxz] [-A num] [-B num] [-C num]\n",
+/* 3*/	"usage: %s [-abcDEFGHhIiLlmnOopqRSsTUVvwxzZ] [-A num] [-B num] [-C num]\n",
 /* 4*/	"\t[-e pattern] [-f file] [--binary-files=value] [--color=when]\n",
 /* 5*/	"\t[--context=num] [--directories=action] [--label] [--line-buffered]\n",
 /* 6*/	"\t[--null] [pattern] [file ...]\n",
@@ -105,8 +105,11 @@ bool	 wflag;		/* -w: pattern must start and end on word boundaries */
 bool	 xflag;		/* -x: pattern must match entire line */
 bool	 lbflag;	/* --line-buffered */
 bool	 nullflag;	/* --null */
+bool	 Tflag;		/* -T: tab after the file name and numbers */
+bool	 ctxflag;	/* -A, -B or -C given, even with 0 */
 char	*label;		/* --label */
 const char *color;	/* --color */
+const char *gsep = "--";	/* --group-separator, NULL for none */
 int	 grepbehave = GREP_BASIC;	/* -EFG: type of the regex */
 int	 binbehave = BINFILE_BIN;	/* -aIU: handling of binary files */
 int	 filebehave = FILE_STDIO;
@@ -120,6 +123,8 @@ bool	 fexclude, finclude;	/* --exclude and --include */
 enum {
 	BIN_OPT = CHAR_MAX + 1,
 	COLOR_OPT,
+	GSEP_OPT,
+	NOGSEP_OPT,
 	HELP_OPT,
 	MMAP_OPT,
 	LINEBUF_OPT,
@@ -149,7 +154,7 @@ usage(void)
 	exit(2);
 }
 
-static const char	*optstr = "0123456789A:B:C:D:EFGHILOSRUVabcd:e:f:hilm:nopqrsuvwxyz";
+static const char	*optstr = "0123456789A:B:C:D:EFGHILOSRUVabcd:e:f:hilm:nopqrsuvwxyzTZ";
 
 static const struct option long_options[] =
 {
@@ -160,6 +165,9 @@ static const struct option long_options[] =
 	{"label",		required_argument,	NULL, LABEL_OPT},
 	{"null",		no_argument,		NULL, NULL_OPT},
 	{"color",		optional_argument,	NULL, COLOR_OPT},
+	{"group-separator",	required_argument,	NULL, GSEP_OPT},
+	{"no-group-separator",	no_argument,		NULL, NOGSEP_OPT},
+	{"initial-tab",		no_argument,		NULL, 'T'},
 	{"colour",		optional_argument,	NULL, COLOR_OPT},
 	{"exclude",		required_argument,	NULL, R_EXCLUDE_OPT},
 	{"include",		required_argument,	NULL, R_INCLUDE_OPT},
@@ -416,6 +424,7 @@ main(int argc, char *argv[])
 				err(2, "context argument must be non-negative");
 			}
 
+			ctxflag = true;
 			if (c == 'A')
 				Aflag = l;
 			else if (c == 'B')
@@ -529,6 +538,8 @@ main(int argc, char *argv[])
 			linkbehave = LINK_READ;
 			break;
 		case 'R':
+			linkbehave = LINK_READ;
+			/* FALLTHROUGH */
 		case 'r':
 			dirbehave = DIR_RECURSE;
 			Hflag = true;
@@ -598,8 +609,18 @@ main(int argc, char *argv[])
 		case LINEBUF_OPT:
 			lbflag = true;
 			break;
+		case 'Z':
 		case NULL_OPT:
 			nullflag = true;
+			break;
+		case 'T':
+			Tflag = true;
+			break;
+		case GSEP_OPT:
+			gsep = optarg;
+			break;
+		case NOGSEP_OPT:
+			gsep = NULL;
 			break;
 		case R_INCLUDE_OPT:
 			finclude = true;
@@ -712,9 +733,6 @@ main(int argc, char *argv[])
 			if (procfile(*aargv))
 				matched = true;
 		}
-
-	if (Lflag)
-		matched = !matched;
 
 	/*
 	 * Calculate the correct return value according to the

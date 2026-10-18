@@ -75,6 +75,12 @@ static bool procline(struct parsec *pc);
 static bool printline(struct parsec *pc, int sep, size_t *last_out);
 static void printline_metadata(struct str *line, int sep);
 
+/*
+ * Width of the numbers in front of a line with -T, as GNU grep prints them:
+ * the digits of the size plus one of a regular file, 19 otherwise.
+ */
+static int tab_width;
+
 bool
 file_matching(const char *fname)
 {
@@ -130,6 +136,7 @@ grep_tree(char **argv)
 	int fts_flags;
 	bool matched, ok;
 	const char *wd[] = { ".", NULL };
+	const char *path;
 
 	matched = false;
 
@@ -152,13 +159,17 @@ grep_tree(char **argv)
 	if (fts == NULL)
 		err(2, "fts_open");
 	while (errno = 0, (p = fts_read(fts)) != NULL) {
+		/* without a file operand, names do not start with "./" */
+		path = p->fts_path;
+		if (argv[0] == NULL && strncmp(path, "./", 2) == 0)
+			path += 2;
 		switch (p->fts_info) {
 		case FTS_DNR:
 		case FTS_ERR:
 		case FTS_NS:
 			file_err = true;
 			if(!sflag)
-				warnc(p->fts_errno, "%s", p->fts_path);
+				warnc(p->fts_errno, "%s", path);
 			break;
 		case FTS_D:
 			if (dexclude || dinclude)
@@ -186,9 +197,9 @@ grep_tree(char **argv)
 			/* Check for file exclusion/inclusion */
 			ok = true;
 			if (fexclude || finclude)
-				ok &= file_matching(p->fts_path);
+				ok &= file_matching(path);
 
-			if (ok && procfile(p->fts_path))
+			if (ok && procfile(path))
 				matched = true;
 			break;
 		}
@@ -205,8 +216,9 @@ procmatch_match(struct mprintc *mc, struct parsec *pc)
 {
 
 	if (mc->doctx) {
-		if (!first_match && (!mc->same_file || mc->last_outed > 0))
-			printf("--\n");
+		if (!first_match && (!mc->same_file || mc->last_outed > 0) &&
+		    gsep != NULL)
+			printf("%s\n", gsep);
 		if (Bflag > 0)
 			printqueue();
 		mc->tail = Aflag;
@@ -316,6 +328,7 @@ procfile(const char *fn)
 	struct stat sb;
 	mode_t s;
 	int lines;
+	off_t off;
 	bool line_matched;
 
 	if (strcmp(fn, "-") == 0) {
@@ -340,6 +353,11 @@ procfile(const char *fn)
 		return (false);
 	}
 
+	tab_width = 19;
+	if (Tflag && fstat(f->fd, &sb) == 0 && S_ISREG(sb.st_mode))
+		for (tab_width = 1, off = sb.st_size + 1; off >= 10; off /= 10)
+			tab_width++;
+
 	pc.ln.file = grep_strdup(fn);
 	pc.ln.line_no = 0;
 	pc.ln.len = 0;
@@ -352,7 +370,7 @@ procfile(const char *fn)
 	if ((pc.binary && binbehave == BINFILE_BIN) || cflag || qflag ||
 	    lflag || Lflag)
 		mc.printmatch = false;
-	if (mc.printmatch && (Aflag != 0 || Bflag != 0))
+	if (mc.printmatch && (Aflag != 0 || Bflag != 0 || ctxflag))
 		mc.doctx = true;
 	if (mc.printmatch && (Aflag != 0 || Bflag != 0 || mflag || nflag))
 		pc.cntlines = true;
@@ -419,7 +437,7 @@ procfile(const char *fn)
 		printf("%s%c", fn, nullflag ? 0 : '\n');
 	if (lines != 0 && !cflag && !lflag && !Lflag &&
 	    binbehave == BINFILE_BIN && f->binary && !qflag)
-		printf(errstr[7], fn);
+		warnx("%s: binary file matches", fn);
 
 	free(pc.ln.file);
 	free(f);
@@ -774,17 +792,20 @@ printline_metadata(struct str *line, int sep)
 	if (nflag) {
 		if (printsep)
 			putchar(sep);
-		printf("%d", line->line_no);
+		printf("%*d", Tflag ? tab_width : 0, line->line_no);
 		printsep = true;
 	}
 	if (bflag) {
 		if (printsep)
 			putchar(sep);
-		printf("%lld", (long long)(line->off + line->boff));
+		printf("%*lld", Tflag ? tab_width : 0,
+		    (long long)(line->off + line->boff));
 		printsep = true;
 	}
 	if (printsep)
 		putchar(sep);
+	if (printsep && Tflag)
+		putchar('\t');
 }
 
 /*
