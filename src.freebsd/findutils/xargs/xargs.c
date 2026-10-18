@@ -79,6 +79,7 @@ static char *argp, *bbp, *ebp, *inpline, *p, *replstr;
 static const char *eofstr;
 static long eoflen;
 static int count, insingle, indouble, oflag, pflag, tflag, Rflag, rval, zflag, aflag;
+static int rflag, ran, zdelim;
 static int cnt, Iflag, jfound, Lflag, Sflag, wasquoted, xflag;
 static long unsigned int curprocs, maxprocs;
 static pid_t *childpids;
@@ -87,11 +88,16 @@ static volatile int childerr;
 
 extern char **environ;
 
-static const char *optstr = "+0a:E:I:J:L:n:oP:pR:S:s:rtx";
+static const char *optstr = "+0a:d:E:e::I:i::J:L:l::n:oP:pR:S:s:rtx";
 
 static const struct option long_options[] =
 {
 	{"arg-file",		required_argument,	NULL,	'a'},
+	{"delimiter",		required_argument,	NULL,	'd'},
+	{"eof",			optional_argument,	NULL,	'e'},
+	{"replace",		optional_argument,	NULL,	'i'},
+	{"max-lines",		optional_argument,	NULL,	'l'},
+	{"open-tty",		no_argument,		NULL,	'o'},
 	{"exit",		no_argument,		NULL,	'x'},
 	{"interactive",		no_argument,		NULL,	'p'},
 	{"max-args",		required_argument,	NULL,	'n'},
@@ -153,10 +159,35 @@ main(int argc, char *argv[])
 				err(1, "cannot open input file '%s'", optarg);
 			aflag = 1;
 			break;
+		case 'd':
+			/* one character, or \n, \t, \r, \0 or \\ */
+			zflag = 1;
+			if (optarg[0] != '\\' && optarg[0] != '\0' &&
+			    optarg[1] == '\0')
+				zdelim = optarg[0];
+			else if (strcmp(optarg, "\\n") == 0)
+				zdelim = '\n';
+			else if (strcmp(optarg, "\\t") == 0)
+				zdelim = '\t';
+			else if (strcmp(optarg, "\\r") == 0)
+				zdelim = '\r';
+			else if (strcmp(optarg, "\\0") == 0)
+				zdelim = '\0';
+			else if (strcmp(optarg, "\\\\") == 0)
+				zdelim = '\\';
+			else
+				errx(1, "-d %s: invalid delimiter", optarg);
+			break;
 		case 'E':
-			eofstr = optarg;
+		case 'e':
+			/* -e without an argument turns the end of file string off */
+			eofstr = optarg != NULL ? optarg : "";
 			eoflen = strlen(eofstr);
 			break;
+		case 'i':
+			ch = 'I';
+			optarg = optarg != NULL ? optarg : "{}";
+			/* FALLTHROUGH */
 		case 'I':
 			Jflag = 0;
 			Iflag = 1;
@@ -168,6 +199,10 @@ main(int argc, char *argv[])
 			Jflag = 1;
 			replstr = optarg;
 			break;
+		case 'l':
+			ch = 'L';
+			optarg = optarg != NULL ? optarg : "1";
+			/* FALLTHROUGH */
 		case 'L':
 			Lflag = (int)strtonum(optarg, 1, INT_MAX, &errstr);
 			if (errstr)
@@ -202,7 +237,7 @@ main(int argc, char *argv[])
 				errx(1, "-%c %s: %s", ch, optarg, "must be non-zero");
 			break;
 		case 'r':
-			/* GNU compatibility */
+			rflag = 1;
 			break;
 		case 'S':
 			Sflag = (int)strtonum(optarg, 0, INT_MAX, &errstr);
@@ -311,10 +346,16 @@ parse_input(FILE *inp, int argc, char *argv[])
 
 	foundeof = 0;
 
-	switch (ch = getc(inp)) {
+	ch = getc(inp);
+	if (zflag && ch == zdelim)
+		ch = '\0';
+	switch (ch) {
 	case EOF:
 		/* No arguments since last exec. */
 		if (p == bbp) {
+			/* as GNU xargs, run the utility once without input */
+			if (!ran && !rflag && !Iflag)
+				prerun(argc, av);
 			waitchildren(*av, 1);
 			exit(rval);
 		}
@@ -397,7 +438,7 @@ arg2:
 		 * maxing out on arguments.
 		 */
 		if (xp == endxp || p > ebp || ch == EOF ||
-		    (Lflag <= count && xflag) || foundeof) {
+		    (Lflag > 0 && Lflag <= count && xflag) || foundeof) {
 			if (xflag && xp != endxp && p > ebp) {
 				warnx("insufficient space for arguments");
 				xexit(*av, 1);
@@ -568,6 +609,7 @@ run(char **argv)
 	int fd;
 	char **avec;
 
+	ran = 1;
 	/*
 	 * If the user wants to be notified of each command before it is
 	 * executed, notify them.  If they want the notification to be
@@ -681,14 +723,16 @@ waitchildren(const char *name, int waitall)
 			cause_exit = errno == ENOENT ? 127 : 126;
 			warn("%s", name);
 		} else if (WIFSIGNALED(status)) {
-			waitall = cause_exit = 1;
+			waitall = 1;
+			cause_exit = 125;
 			warnx("%s: terminated with signal %d; aborting",
 			    name, WTERMSIG(status));
 		} else if (WEXITSTATUS(status) == 255) {
-			waitall = cause_exit = 1;
+			waitall = 1;
+			cause_exit = 124;
 			warnx("%s: exited with status 255; aborting", name);
 		} else if (WEXITSTATUS(status))
- 			rval = 1;
+ 			rval = 123;
 	}
 
  	if (cause_exit)
