@@ -81,6 +81,7 @@ change_buf(FILE *s, const char *bufmode)
 			bufsize *= 1024 * 1024;
 			break;
 		case 'k':
+		case 'K':
 			bufsize *= 1024;
 			break;
 		case '\0':

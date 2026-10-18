@@ -27,8 +27,11 @@
  */
 
 #include <err.h>
+#include <errno.h>
+#include <getopt.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 
 #ifndef LIBSTDBUF
@@ -53,6 +56,21 @@ appendenv(const char *key, const char *value)
 	return (ret);
 }
 
+/* A mode is 0, L, B, or a size with the suffix k, K, M or G. */
+static void
+checkmode(const char *mode)
+{
+	char *end;
+
+	if (strcmp(mode, "0") == 0 || strcmp(mode, "L") == 0 ||
+	    strcmp(mode, "B") == 0)
+		return;
+	if (strtol(mode, &end, 0) > 0 && (*end == '\0' ||
+	    (strchr("kKMG", *end) != NULL && end[1] == '\0')))
+		return;
+	errx(125, "invalid mode '%s'", mode);
+}
+
 static void
 usage(void)
 {
@@ -60,8 +78,15 @@ usage(void)
 	fprintf(stderr,
 	    "usage: stdbuf [-e 0|L|B|<sz>] [-i 0|L|B|<sz>] [-o 0|L|B|<sz>] "
 	    "<cmd> [args ...]\n");
-	exit(1);
+	exit(125);
 }
+
+static const struct option long_options[] = {
+	{"error",	required_argument,	NULL, 'e'},
+	{"input",	required_argument,	NULL, 'i'},
+	{"output",	required_argument,	NULL, 'o'},
+	{NULL,		no_argument,		NULL, 0}
+};
 
 int
 main(int argc, char *argv[])
@@ -70,7 +95,9 @@ main(int argc, char *argv[])
 	int i;
 
 	ibuf = obuf = ebuf = NULL;
-	while ((i = getopt(argc, argv, "e:i:o:")) != -1) {
+	/* the + stops at the command: stdbuf -oL sh -c ... */
+	while ((i = getopt_long(argc, argv, "+e:i:o:", long_options,
+	    NULL)) != -1) {
 		switch (i) {
 		case 'e':
 			ebuf = optarg;
@@ -88,8 +115,16 @@ main(int argc, char *argv[])
 	}
 	argc -= optind;
 	argv += optind;
-	if (argc == 0)
-		exit(0);
+	if (argc == 0) {
+		warnx("missing operand");
+		usage();
+	}
+	if (ibuf != NULL)
+		checkmode(ibuf);
+	if (obuf != NULL)
+		checkmode(obuf);
+	if (ebuf != NULL)
+		checkmode(ebuf);
 
 	if (ibuf != NULL && setenv("_STDBUF_I", ibuf, 1) == -1)
 		warn("Failed to set environment variable: %s=%s",
@@ -104,5 +139,6 @@ main(int argc, char *argv[])
 	appendenv("LD_PRELOAD", LIBSTDBUF);
 
 	execvp(argv[0], argv);
-	err(2, "%s", argv[0]);
+	/* 126: found but not run, 127: not found, as env(1) and GNU stdbuf */
+	err(errno == ENOENT ? 127 : 126, "failed to run command '%s'", argv[0]);
 }
