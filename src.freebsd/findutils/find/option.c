@@ -33,7 +33,6 @@
  */
 
 #include <sys/types.h>
-#include <sys/acl.h>
 #include <sys/stat.h>
 
 #include <err.h>
@@ -59,9 +58,6 @@ static OPTION const options[] = {
 	{ "-Btime",	c_Xtime,	f_Xtime,	F_TIME_B },
 #endif
 	{ "-a",		c_and,		NULL,		0 },
-#ifdef ACL_TYPE_NFS4
-	{ "-acl",	c_acl,		f_acl,		0 },
-#endif
 	{ "-amin",	c_Xmin,		f_Xmin,		F_TIME_A },
 	{ "-and",	c_and,		NULL,		0 },
 	{ "-anewer",	c_newer,	f_newer,	F_TIME_A },

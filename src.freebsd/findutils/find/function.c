@@ -35,13 +35,11 @@
 #include <sys/param.h>
 #include <sys/stat.h>
 #include <sys/types.h>
-#include <sys/acl.h>
 #include <sys/wait.h>
 #include <sys/mount.h>
 #include <sys/sysmacros.h>
 #include <sys/statvfs.h>
 #include <sys/xattr.h>
-#include <acl/libacl.h>
 
 #include <dirent.h>
 #include <err.h>
@@ -363,68 +361,6 @@ c_mXXdepth(OPTION *option, char ***argvp)
 	else
 		mindepth = find_parsenum(new, option->name, dstr, NULL);
 	return new;
-}
-
-#ifdef ACL_TYPE_NFS4
-/*
- * -acl function --
- *
- *	Show files with EXTENDED ACL attributes.
- */
-int
-f_acl(PLAN *plan __unused, FTSENT *entry)
-{
-	int acl_supported = 0, ret;
-
-	if (S_ISLNK(entry->fts_statp->st_mode))
-		return 0;
-#if 0
-	ret = pathconf(entry->fts_accpath, _PC_ACL_NFS4);
-	if (ret > 0) {
-		acl_supported = 1;
-		acl_type = ACL_TYPE_NFS4;
-	} else if (ret < 0 && errno != EINVAL) {
-		warn("%s", entry->fts_accpath);
-		return (0);
-	}
-#endif
-	if (acl_supported == 0) {
-		ret = acl_extended_file(entry->fts_accpath);
-		if (ret > 0) {
-			acl_supported = 1;
-		} else if (ret < 0 && errno != ENOTSUP) {
-			warn("%s", entry->fts_accpath);
-			return (0);
-		}
-	}
-#if 0
-	if (acl_supported == 0)
-		return (0);
-
-	facl = acl_get_file(entry->fts_accpath, acl_type);
-	if (facl == NULL) {
-		warn("%s", entry->fts_accpath);
-		return (0);
-	}
-	ret = acl_is_trivial_np(facl, &trivial);
-	acl_free(facl);
-	if (ret) {
-		warn("%s", entry->fts_accpath);
-		return (0);
-	}
-	if (trivial)
-		return (0);
-	return (1);
-#endif
-	return acl_supported;
-}
-#endif
-
-PLAN *
-c_acl(OPTION *option, char ***argvp __unused)
-{
-	ftsoptions &= ~FTS_NOSTAT;
-	return (palloc(option));
 }
 
 /*
