@@ -35,9 +35,7 @@
 #include <langinfo.h>
 #include <limits.h>
 #include <math.h>
-#ifndef WITHOUT_LIBCRYPTO
-#include <md5.h>
-#endif
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
@@ -985,7 +983,30 @@ hnumcoll(struct key_value *kv1, struct key_value *kv2, size_t offset)
 }
 
 #ifndef WITHOUT_LIBCRYPTO
-/* Use hint space to memoize md5 computations, at least. */
+/*
+ * The 128 bits of a hash of the random seed and the key: FNV-1a, finished
+ * with the mixing steps of splitmix64.  The order of -R needs no stronger
+ * hash than this.
+ */
+static void
+randomhash(const unsigned char *data, size_t len, unsigned char hash[16])
+{
+	uint64_t h[2] = { 0xcbf29ce484222325ULL, 0x84222325cbf29ce4ULL };
+	size_t i, j;
+
+	for (j = 0; j < 2; j++) {
+		for (i = 0; i < random_seed_len; i++)
+			h[j] = (h[j] ^ random_seed[i]) * 0x100000001b3ULL;
+		for (i = 0; i < len; i++)
+			h[j] = (h[j] ^ data[i]) * 0x100000001b3ULL;
+		h[j] = (h[j] ^ (h[j] >> 30)) * 0xbf58476d1ce4e5b9ULL;
+		h[j] = (h[j] ^ (h[j] >> 27)) * 0x94d049bb133111ebULL;
+		h[j] ^= h[j] >> 31;
+	}
+	memcpy(hash, h, sizeof(h));
+}
+
+/* Use hint space to memoize the hashes, at least. */
 static void
 randomcoll_init_hint(struct key_value *kv, void *hash)
 {
@@ -1002,8 +1023,7 @@ randomcoll(struct key_value *kv1, struct key_value *kv2,
     size_t offset __unused)
 {
 	struct bwstring *s1, *s2;
-	MD5_CTX ctx1, ctx2;
-	unsigned char hash1[MD5_DIGEST_LENGTH], hash2[MD5_DIGEST_LENGTH];
+	unsigned char hash1[16], hash2[16];
 	int cmp;
 
 	s1 = kv1->k;
@@ -1025,19 +1045,8 @@ randomcoll(struct key_value *kv1, struct key_value *kv2,
 			return (cmp);
 	}
 
-	MD5Init(&ctx1);
-	MD5Init(&ctx2);
-	
-	if (!EVP_MD_CTX_copy_ex(ctx1, md5_ctx))
-		errx(1, "could not copy digest");
-	if (!EVP_MD_CTX_copy_ex(ctx2, md5_ctx))
-		errx(1, "could not copy digest");
-
-	MD5Update(&ctx1, bwsrawdata(s1), bwsrawlen(s1));
-	MD5Update(&ctx2, bwsrawdata(s2), bwsrawlen(s2));
-
-	MD5Final(hash1, &ctx1);
-	MD5Final(hash2, &ctx2);
+	randomhash(bwsrawdata(s1), bwsrawlen(s1), hash1);
+	randomhash(bwsrawdata(s2), bwsrawlen(s2), hash2);
 
 	if (kv1->hint->status == HS_UNINITIALIZED)
 		randomcoll_init_hint(kv1, hash1);

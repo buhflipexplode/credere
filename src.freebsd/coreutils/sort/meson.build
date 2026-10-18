@@ -1,9 +1,5 @@
 sort_cargs = ['-DWITHOUT_NLS', '-DSORT_THREADS']
 
-if not libcrypto.found()
-    sort_cargs += ['-DWITHOUT_LIBCRYPTO']
-endif
-
 sort_srcs = [
     'bwstring.c', 'coll.c', 'file.c', 'mem.c',
     'radixsort.c', 'sort.c', 'vsort.c',
@@ -12,7 +8,7 @@ sort_srcs = [
 sort_prog = executable(
     'sort', sort_srcs,
     include_directories: [inc],
-    dependencies: [libcrypto, libpthread],
+    dependencies: [libpthread],
     link_with: [libcompat],
     c_args: sort_cargs,
     install: true,

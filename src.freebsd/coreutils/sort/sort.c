@@ -37,9 +37,6 @@
 #include <getopt.h>
 #include <limits.h>
 #include <locale.h>
-#ifndef WITHOUT_LIBCRYPTO
-#include <md5.h>
-#endif
 #include <regex.h>
 #include <signal.h>
 #include <stdbool.h>
@@ -59,7 +56,8 @@
 #ifndef WITHOUT_LIBCRYPTO
 static bool need_random;
 
-MD5_CTX md5_ctx;
+unsigned char random_seed[32];
+size_t random_seed_len;
 #endif
 
 /*
@@ -931,71 +929,33 @@ fix_obsolete_keys(int *argc, char **argv)
 static void
 get_random_seed(const char *random_source)
 {
-	char randseed[32];
-	struct stat fsb, rsb;
 	ssize_t rd;
 	int rsfd;
 
-	rsfd = -1;
-	rd = sizeof(randseed);
-
 	if (random_source == NULL) {
-		if (getentropy(randseed, sizeof(randseed)) < 0)
+		if (getentropy(random_seed, sizeof(random_seed)) < 0)
 			err(EX_SOFTWARE, "getentropy");
-		goto out;
+		random_seed_len = sizeof(random_seed);
+		return;
 	}
 
+	/* any file will do, a character device such as /dev/urandom too */
 	rsfd = open(random_source, O_RDONLY | O_CLOEXEC);
 	if (rsfd < 0)
 		err(EX_NOINPUT, "open: %s", random_source);
-
-	if (fstat(rsfd, &fsb) != 0)
-		err(EX_SOFTWARE, "fstat");
-
-	if (!S_ISREG(fsb.st_mode) && !S_ISCHR(fsb.st_mode))
-		err(EX_USAGE,
-		    "random seed isn't a regular file or /dev/random");
-
-	/*
-	 * Regular files: read up to maximum seed size and explicitly
-	 * reject longer files.
-	 */
-	if (S_ISREG(fsb.st_mode)) {
-		if (fsb.st_size > (off_t)sizeof(randseed))
-			errx(EX_USAGE, "random seed is too large (%jd >"
-			    " %zu)!", (intmax_t)fsb.st_size,
-			    sizeof(randseed));
-		else if (fsb.st_size < 1)
-			errx(EX_USAGE, "random seed is too small ("
-			    "0 bytes)");
-
-		memset(randseed, 0, sizeof(randseed));
-
-		rd = read(rsfd, randseed, fsb.st_size);
+	while (random_seed_len < sizeof(random_seed)) {
+		rd = read(rsfd, random_seed + random_seed_len,
+		    sizeof(random_seed) - random_seed_len);
 		if (rd < 0)
 			err(EX_SOFTWARE, "reading random seed file %s",
 			    random_source);
-		if (rd < (ssize_t)fsb.st_size)
-			errx(EX_SOFTWARE, "short read from %s", random_source);
-	} else if (S_ISCHR(fsb.st_mode)) {
-		if (stat("/dev/random", &rsb) < 0)
-			err(EX_SOFTWARE, "stat");
-
-		if (fsb.st_dev != rsb.st_dev ||
-		    fsb.st_ino != rsb.st_ino)
-			errx(EX_USAGE, "random seed is a character "
-			    "device other than /dev/random");
-
-		if (getentropy(randseed, sizeof(randseed)) < 0)
-			err(EX_SOFTWARE, "getentropy");
+		if (rd == 0)
+			break;
+		random_seed_len += rd;
 	}
-
-out:
-	if (rsfd >= 0)
-		close(rsfd);
-
-	MD5Init(&md5_ctx);
-	MD5Update(&md5_ctx, randseed, rd);
+	close(rsfd);
+	if (random_seed_len == 0)
+		errx(EX_USAGE, "random seed is too small (0 bytes)");
 }
 #endif /* WITHOUT_LIBCRYPTO */
 

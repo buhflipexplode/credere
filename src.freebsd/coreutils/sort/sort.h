@@ -38,9 +38,6 @@
 #include <wchar.h>
 
 #include <sys/types.h>
-#ifndef WITHOUT_LIBCRYPTO
-#include <md5.h>
-#endif
 
 #define	VERSION	"2.3-FreeBSD"
 
@@ -61,9 +58,10 @@ extern bool debug_sort;
 
 #ifndef WITHOUT_LIBCRYPTO
 /*
- * MD5 context for random hash function
+ * Seed of the random hash function
  */
-extern MD5_CTX md5_ctx;
+extern unsigned char random_seed[32];
+extern size_t random_seed_len;
 #endif
 
 /*
