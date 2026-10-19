@@ -118,13 +118,13 @@ with the entire line of input.
 The resulting arguments, after replacement is done, will not be allowed to grow
 beyond
 .Ar replsize
-(or 255 if no
+bytes, counting the terminating NUL, when the
 .Fl S
-flag is specified)
-bytes, counting the terminating NUL.
+flag is specified, and otherwise beyond the size of the command line (see
+.Fl s ) .
 An argument whose replaced form would not fit is never shortened:
 .Nm
-reports that the command line cannot be assembled and exits with a value of 1.
+reports that the command is too long and exits with a value of 1.
 The size limit does not apply to arguments to
 .Ar utility
 which do not contain
@@ -261,9 +261,7 @@ is negative, the number of arguments in which to replace is unbounded.
 Specify the amount of space (in bytes) that
 .Fl I
 can use for replacements.
-The default for
-.Ar replsize
-is 255.
+Without this option the limit is the size of the command line.
 .It Fl s Ar size , Fl -max-chars= Ns Ar size
 Set the maximum number of bytes for the command line length provided to
 .Ar utility .

@@ -159,7 +159,8 @@ Changes from upstream
 =====================
 
 Each change is one commit; its message says what was changed and why.
-Commits are listed here in order, by their subject.
+Commits are listed here by their subject, in groups and in order within a
+group.
 
 Fork
 
@@ -192,6 +193,10 @@ Phase 3 programs (find, sort, grep, xargs, stdbuf, pathchk)
   character that is not part of a word.
 * pathchk: an empty name is an error with or without ``-p`` and ``-P``, and
   ``-p`` accepts a component that starts with ``-`` (only ``-P`` rejects it).
+* xargs: ``-I`` has no limit of 255 bytes for a replaced argument. Without
+  ``-S`` the limit is the size of the command line (128 KiB unless ``-s``
+  gives another size), as in GNU xargs; ``-S`` still sets an explicit limit.
+  The messages are ``argument line too long`` and ``command too long``.
 
 Version string
 

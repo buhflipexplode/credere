@@ -81,6 +81,7 @@ static const char *eofstr;
 static long eoflen;
 static int count, insingle, indouble, oflag, pflag, tflag, Rflag, rval, zflag, aflag;
 static int rflag, ran, zdelim;
+static size_t cmdmax;
 static int cnt, Iflag, jfound, Lflag, Sflag, wasquoted, xflag;
 static long unsigned int curprocs, maxprocs;
 static pid_t *childpids;
@@ -90,6 +91,7 @@ static volatile int childerr;
 extern char **environ;
 
 #define	VERSION_OPT	(CHAR_MAX + 1)
+#define	DEFAULT_CMDLINE	(128 * 1024)
 
 static const char *optstr = "+0a:d:E:e::I:i::J:L:l::n:oP:pR:S:s:rtx";
 
@@ -153,6 +155,12 @@ main(int argc, char *argv[])
 		/* 1 byte for each '\0' */
 		nline -= strlen(*ep++) + 1 + sizeof(*ep);
 	}
+	/*
+	 * The command line that xargs builds is at most 128 KiB, unless -s
+	 * asks for more, as in GNU xargs.
+	 */
+	if (nline > DEFAULT_CMDLINE)
+		nline = DEFAULT_CMDLINE;
 	maxprocs = 1;
 	while ((ch = getopt_long(argc, argv, optstr, long_options, NULL)) != -1)
 		switch (ch) {
@@ -278,8 +286,6 @@ main(int argc, char *argv[])
 		usage();
 	if (Iflag && !Rflag)
 		Rflag = 5;
-	if (Iflag && !Sflag)
-		Sflag = 255;
 	if (xflag && !nflag)
 		usage();
 	if (Iflag || Lflag)
@@ -334,6 +340,8 @@ main(int argc, char *argv[])
 	 * include the trailing NULL, so the malloc didn't add in an extra
 	 * slot.
 	 */
+	/* the command line size (-s), with the default for -I's limit */
+	cmdmax = (size_t)nline;
 	nline -= cnt;
 	if (nline <= 0)
 		errx(1, "insufficient space for command");
@@ -495,7 +503,7 @@ addch:		if (p < ebp) {
 
 		/* If only one argument, not enough buffer space. */
 		if (bxp == xp) {
-			warnx("insufficient space for argument");
+			warnx("argument line too long");
 			xexit(*av, 1);
 		}
 		/* Didn't hit argument limit, so if xflag object. */
@@ -569,8 +577,9 @@ prerun(int argc, char *argv[])
 	while (--argc) {
 		*tmp = *avj++;
 		if (repls && strstr(*tmp, replstr) != NULL) {
-			if (strnsubst(tmp++, replstr, inpline, (size_t)Sflag)) {
-				warnx("command line cannot be assembled, too long");
+			if (strnsubst(tmp++, replstr, inpline,
+			    Sflag != 0 ? (size_t)Sflag : cmdmax)) {
+				warnx("command too long");
 				xexit(*argv, 1);
 			}
 			if (repls > 0)
