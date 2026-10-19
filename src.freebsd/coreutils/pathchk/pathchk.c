@@ -105,11 +105,21 @@ check(const char *path)
 
 	p = pathd;
 
-	if (Pflag && *p == '\0') {
-		warnx("%s: empty pathname", path);
+	/*
+	 * An empty name can not be created, with or without -p and -P.
+	 * Without them stat(2) fails with ENOENT, which the loop below
+	 * takes for a name that can be created.
+	 */
+	if (*p == '\0') {
+		if (Pflag || pflag)
+			warnx("empty file name");
+		else {
+			errno = ENOENT;
+			warn("''");
+		}
 		goto bad;
 	}
-	if ((Pflag || pflag) && (*p == '-' || strstr(p, "/-") != NULL)) {
+	if (Pflag && (*p == '-' || strstr(p, "/-") != NULL)) {
 		warnx("%s: contains a component starting with '-'", path);
 		goto bad;
 	}

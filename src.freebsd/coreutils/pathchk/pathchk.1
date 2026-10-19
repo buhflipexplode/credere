@@ -57,6 +57,8 @@ bytes.
 depends on the underlying file system.)
 .It
 Contains a directory component that is not searchable.
+.It
+Is empty.
 .El
 .Pp
 It is not considered an error if a
@@ -89,17 +91,12 @@ alphanumeric characters,
 .Ql \&-
 and
 .Ql _ ) .
-No component may start with the hyphen
-.Pq Ql \&-
-character.
 .El
 .It Fl P
 In addition to the default or
 .Fl p
 checks, write a diagnostic for each argument that:
 .Bl -bullet
-.It
-Is empty.
 .It
 Contains a component that starts with a hyphen.
 .El

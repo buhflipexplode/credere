@@ -144,7 +144,7 @@ Phase 2 programs (diff, diff3, sdiff, cmp, patch, gzip)
 * diff: replace ``xmalloc.c`` and ``xmalloc.h`` with new 0BSD files.
 * patch: replace ``backupfile.c`` and ``backupfile.h`` with new 0BSD files.
 
-Phase 3 programs (find, sort, grep, xargs, stdbuf)
+Phase 3 programs (find, sort, grep, xargs, stdbuf, pathchk)
 
 * find: remove ACL support, so that find does not link libacl and libattr
   (both LGPL).
@@ -156,6 +156,8 @@ Phase 3 programs (find, sort, grep, xargs, stdbuf)
 * grep: ``-F`` matches after a NUL byte in a line; in a binary file a NUL
   byte ends a line, as in GNU grep, and ``-w`` takes a NUL byte for a
   character that is not part of a word.
+* pathchk: an empty name is an error with or without ``-p`` and ``-P``, and
+  ``-p`` accepts a component that starts with ``-`` (only ``-P`` rejects it).
 
 License cleanup
 
