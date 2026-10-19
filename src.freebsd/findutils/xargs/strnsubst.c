@@ -1,113 +1,118 @@
-/* $xMach: strnsubst.c,v 1.3 2002/02/23 02:10:24 jmallett Exp $ */
-
 /*
- * Copyright (c) 2002 J. Mallett.  All rights reserved.
- * You may do whatever you want with this file as long as
- * the above copyright and this notice remain intact, along
- * with the following statement:
- * 	For the man who taught me vi, and who got too old, too young.
+ * SPDX-License-Identifier: 0BSD
+ *
+ * Copyright 2025 buhflipexplode
+ *
+ * Permission to use, copy, modify, and/or distribute this software for any
+ * purpose with or without fee is hereby granted.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+ * WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+ * MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ * ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+ * WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ * ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+ * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
  */
 
-#include <sys/cdefs.h>
-#include <err.h>
+/*
+ * Replacement of replstr in an argument of xargs -I.
+ *
+ * Written from the description of -I and -S in xargs(1) and from the way
+ * xargs.c calls the function, without reference to any earlier
+ * implementation.
+ */
+
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
-#include <stdint.h>
 
 bool	strnsubst(char **, const char *, const char *, size_t);
 
 /*
- * Replaces str with a string consisting of str with match replaced with
- * replstr as many times as can be done before the constructed string is
- * maxsize bytes large.  It does not free the string pointed to by str, it
- * is up to the calling program to be sure that the original contents of
- * str as well as the new contents are handled in an appropriate manner.
- * If replstr is NULL, then that internally is changed to a nil-string, so
- * that we can still pretend to do somewhat meaningful substitution.
+ * strnsubst(strp, match, repl, maxsize)
  *
- * Returns true if truncation was needed to do the replacement, false if
- * truncation was not required.
+ * Replace every occurrence of the string "match" in *strp with the string
+ * "repl", scanning from left to right; text that has been inserted is not
+ * scanned again, so a "repl" that contains "match" does not recurse.  On
+ * success *strp points to a new string obtained from malloc(3), which the
+ * caller releases with free(3), and the result is false.  The old string is
+ * neither changed nor freed; it belongs to the caller.
+ *
+ * maxsize is the size of the buffer, in bytes, that the result may take,
+ * including its terminating NUL, as -S gives it; 0 means no limit.  The
+ * limit applies to a string that holds at least one occurrence.  A string
+ * without one is copied as it is, whatever its length, and so is a "match"
+ * that is empty (which would match everywhere).  A null "repl" is the empty
+ * string.
+ *
+ * The result is true, and *strp stays as it was, when the substituted
+ * string does not fit in maxsize bytes, when its length does not fit in a
+ * size_t, or when memory runs out.  The string is never cut short: a command
+ * argument that was silently shortened could name another file than the
+ * input does, so the caller is told and ends the run.
  */
 bool
-strnsubst(char **str, const char *match, const char *replstr, size_t maxsize)
+strnsubst(char **strp, const char *match, const char *repl, size_t maxsize)
 {
-	char *s1, *s2, *this;
-	bool error = false;
+	const char *src, *hit;
+	char *out, *dst;
+	size_t srclen, matchlen, repllen, nhits, total;
 
-	s1 = *str;
-	if (s1 == NULL)
-		return false;
+	if (strp == NULL || *strp == NULL || match == NULL)
+		return (true);
+	if (repl == NULL)
+		repl = "";
+	src = *strp;
+	srclen = strlen(src);
+	matchlen = strlen(match);
+	repllen = strlen(repl);
+
+	/* Pass 1: count the occurrences. */
+	nhits = 0;
+	if (matchlen != 0) {
+		for (hit = strstr(src, match); hit != NULL;
+		    hit = strstr(hit + matchlen, match))
+			nhits++;
+	}
+
 	/*
-	 * If maxsize is 0 then set it to the length of s1, because we have
-	 * to duplicate s1.  XXX we maybe should double-check whether the match
-	 * appears in s1.  If it doesn't, then we also have to set the length
-	 * to the length of s1, to avoid modifying the argument.  It may make
-	 * sense to check if maxsize is <= strlen(s1), because in that case we
-	 * want to return the unmodified string, too.
+	 * Length of the result: srclen - nhits * matchlen + nhits * repllen.
+	 * The first subtraction cannot go below zero (the occurrences lie
+	 * inside src); the sum is checked for overflow.
 	 */
-	if (maxsize == 0) {
-		match = NULL;
-		maxsize = strlen(s1) + 1;
+	total = srclen - nhits * matchlen;
+	if (repllen != 0) {
+		if (nhits > (SIZE_MAX - total - 1) / repllen)
+			return (true);
+		total += nhits * repllen;
 	}
-	s2 = calloc(1, maxsize);
-	if (s2 == NULL)
-		err(1, "calloc");
+	if (total == SIZE_MAX)
+		return (true);
 
-	if (replstr == NULL)
-		replstr = "";
+	if (nhits != 0 && maxsize != 0 && total + 1 > maxsize)
+		return (true);
 
-	if (match == NULL || replstr == NULL || maxsize == strlen(s1)) {
-		strlcpy(s2, s1, maxsize);
-		goto done;
-	}
+	out = malloc(total + 1);
+	if (out == NULL)
+		return (true);
 
+	/* Pass 2: build the result. */
+	dst = out;
 	for (;;) {
-		this = strstr(s1, match);
-		if (this == NULL)
+		hit = (nhits != 0) ? strstr(src, match) : NULL;
+		if (hit == NULL) {
+			memcpy(dst, src, strlen(src) + 1);
 			break;
-		if ((strlen(s2) + strlen(s1) + strlen(replstr) -
-		    strlen(match) + 1) > maxsize) {
-			strlcat(s2, s1, maxsize);
-			error = true;
-			goto done;
 		}
-		strncat(s2, s1, (uintptr_t)this - (uintptr_t)s1);
-		strcat(s2, replstr);
-		s1 = this + strlen(match);
+		memcpy(dst, src, (size_t)(hit - src));
+		dst += hit - src;
+		memcpy(dst, repl, repllen);
+		dst += repllen;
+		src = hit + matchlen;
 	}
-	strcat(s2, s1);
-done:
-	*str = s2;
-	return error;
+
+	*strp = out;
+	return (false);
 }
-
-#ifdef TEST
-#include <stdio.h>
-
-int 
-main(void)
-{
-	char *x, *y, *z, *za;
-
-	x = "{}%$";
-	strnsubst(&x, "%$", "{} enpury!", 255);
-	y = x;
-	strnsubst(&y, "}{}", "ybir", 255);
-	z = y;
-	strnsubst(&z, "{", "v ", 255);
-	za = z;
-	strnsubst(&z, NULL, za, 255);
-	if (strcmp(z, "v ybir enpury!") == 0)
-		printf("strnsubst() seems to work!\n");
-	else
-		printf("strnsubst() is broken.\n");
-	printf("%s\n", z);
-	free(x);
-	free(y);
-	free(z);
-	free(za);
-	return 0;
-}
-#endif

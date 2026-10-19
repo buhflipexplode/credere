@@ -121,14 +121,10 @@ beyond
 (or 255 if no
 .Fl S
 flag is specified)
-bytes; this is implemented by concatenating as much of the argument
-containing
-.Ar replstr
-as possible, to the constructed arguments to
-.Ar utility ,
-up to
-.Ar replsize
-bytes.
+bytes, counting the terminating NUL.
+An argument whose replaced form would not fit is never shortened:
+.Nm
+reports that the command line cannot be assembled and exits with a value of 1.
 The size limit does not apply to arguments to
 .Ar utility
 which do not contain
