@@ -124,6 +124,138 @@ What the option changes
 Changes from upstream
 =====================
 
-Each change is one commit; its message says what was changed and why. The
-list of changes is completed with the last commit of the series that
-introduced this file.
+Each change is one commit; its message says what was changed and why.
+Commits are listed here in order, by their subject.
+
+Fork
+
+* Add COPYING and docs/credere.rst.
+
+Phase 2 programs (diff, diff3, sdiff, cmp, patch, gzip)
+
+* patch: no backup files unless -b is given.
+* diff3, sdiff, zgrep, gzexe: find the Curve tools. The programs call each
+  other by absolute path; the paths are ``/opt/curve/bin``, Curve's install
+  prefix. A build for another prefix has to change them.
+* patch: remove files that the patch header says do not exist.
+* patch: ignore file names from the patch that leave the directory.
+* patch: accept --binary.
+* cmp: do not report EOF when -n stops the comparison.
+* diff: replace ``xmalloc.c`` and ``xmalloc.h`` with new 0BSD files.
+* patch: replace ``backupfile.c`` and ``backupfile.h`` with new 0BSD files.
+
+Phase 3 programs (find, sort, grep, xargs, stdbuf)
+
+* find: remove ACL support, so that find does not link libacl and libattr
+  (both LGPL).
+* find: GNU primaries and ``-printf`` directives.
+* sort: ``-R`` without OpenSSL, so that sort does not link libcrypto.
+* grep: GNU options and messages.
+* xargs: GNU exit statuses, empty input and options.
+* stdbuf: stop option parsing at the command.
+
+License cleanup
+
+* xargs: replace ``strnsubst.c`` with a new 0BSD file. The original carries
+  a notice of its own that is not on Curve's list of licenses.
+
+Build
+
+* meson: add the ``subset`` option (above).
+
+``import-src.sh`` and ``patches/src.freebsd.patch`` are upstream's tools for
+importing a new FreeBSD release. They are not used for the changes above,
+which are commits to the tree; an import would overwrite them, so a release
+is merged from upstream's repository instead.
+
+Licenses
+========
+
+Curve's own changes and files are 0BSD (``COPYING``). The rest of the tree
+keeps the notices it has. The files that the subset builds fall in these
+groups.
+
+BSD-2-Clause and BSD-3-Clause
+    Most of the FreeBSD, NetBSD and OpenBSD code: ``grep``, ``find`` (except
+    ``getdate.y``), ``xargs`` (except ``strnsubst.c``), ``sort``, ``join``,
+    ``pathchk``, ``stdbuf``, ``unexpand``, ``gzip``, ``cmp``, most of
+    ``diff``, ``libstdbuf`` and the compat and util libraries. Some files
+    have a notice without an SPDX line but with the same conditions.
+
+BSD-2-Clause glue
+    ``src.compat/b64.c``, ``err.c``, ``reallocf.c``, ``strlfuncs.c`` and
+    ``strtonum.c``, and the header ``src.freebsd/include/rpmatch.h``, have no
+    notice of their own. Upstream's ``LICENSE`` says that custom glue code
+    has always been BSD-2-Clause, and these files are covered by that
+    statement.
+
+Lucent Technologies notice (awk)
+    Every source file of ``awk`` (``src.freebsd/awk``) carries the Lucent
+    Technologies 1997 permission notice, which has no exact SPDX identifier
+    (it is HPND-style); the text is in ``src.freebsd/awk/LICENSE``. It
+    allows use, copying, modification and distribution without fee if the
+    copyright and permission notices stay, and forbids the use of the name
+    of Lucent or its entities in advertising or publicity without written
+    permission. It is accepted for ``awk`` (Curve ADR 0014).
+
+Caldera notice (diff, diff3)
+    ``diff/diffreg.c`` and ``diff3/diff3.c`` carry the Caldera International
+    license of 2001, which adds to the two BSD conditions an advertising
+    condition (advertising that mentions features or use of the software
+    must acknowledge Caldera International) and a ban on endorsement with
+    the owner's name; parts of the same files have University of California
+    BSD-3-Clause notices. It is accepted for these two files and for nothing
+    else (Curve ADR 0026). The advertising condition applies to advertising
+    that names ``diff`` or ``diff3``.
+
+Larry Wall notice (patch)
+    ``patch/patch.c``, ``pch.c``, ``inp.c``, ``util.c``, the headers
+    ``common.h``, ``inp.h``, ``pch.h`` and ``util.h``, and ``patch.1``
+    carry Larry Wall's 1986 notice, which is the one-condition BSD license
+    (SPDX ``BSD-1-Clause``). It is accepted for these files (Curve
+    ADR 0026).
+
+Public domain
+    ``find/getdate.y`` (the date parser: "in the public domain and has no
+    copyright"), the files of ``sdiff`` ("Public domain"),
+    ``patch/pathnames.h`` (placed in the public domain by Todd C. Miller)
+    and ``src.compat/signames.c``. byacc, which generates
+    the parsers of ``awk`` and ``find`` and is needed only to build, is also
+    in the public domain; the generated parsers contain its skeleton and no
+    Bison text.
+
+0BSD
+    The files that replace upstream's: ``diff/xmalloc.c`` and ``xmalloc.h``,
+    ``patch/backupfile.c`` and ``backupfile.h``, and
+    ``xargs/strnsubst.c``. The first four replace files with notices that
+    Curve does not accept; ``strnsubst.c`` replaces a file whose notice is
+    not on Curve's list. All five were written without reading the files
+    they replace.
+
+BSD-4.3-Tahoe (``src.freebsd/compat/strftime.c``), not linked
+    ``strftime.c`` has the four-clause BSD notice with an acknowledgement
+    clause ("acknowledge that the software was developed by the University
+    of California, Berkeley"). It stays in the tree, because the full build
+    uses it for ``strftime_bsd`` in programs such as ``date``, ``ls``, ``who``
+    and ``stat``. The subset does not use it: with ``-Dsubset=curve`` the
+    file is not compiled, and ``strftime_bsd`` is defined as ``strftime``
+    for the whole build, so that ``diff`` (``diffreg.c``) and ``find``
+    (``ls.c``) call the C library. To verify that it is not linked, from the
+    build directory of a subset build:
+
+    * ``ninja -C build -t targets all | grep strftime`` prints nothing: no
+      object file is built from it, and the static library ``libcompat.a``
+      has no member of that name (``ar t build/src.freebsd/compat/libcompat.a
+      | grep strftime``).
+    * ``readelf -Ws --dyn-syms`` (or ``nm -D``) of each installed program
+      shows no symbol ``strftime_bsd``; ``strings -a`` finds no text of the
+      acknowledgement clause in them.
+    * Linking fails if a subset program ever refers to ``strftime_bsd``
+      without the definition, because the function does not exist then.
+
+    A build with ``-Dsubset=all`` links the file into the programs that call
+    ``strftime_bsd``. It is not part of what Curve ships.
+
+Files that the subset builds contain no GPL, LGPL or AGPL notice.
+Of the libraries, the programs link only the C library, ``libm`` (``awk``,
+``diff``) and, for ``gzip``, zlib, bzip2, liblzma and zstd.
