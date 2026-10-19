@@ -25,6 +25,7 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "credere-version.h"
 #include "extern.h"
 
 static char diff_path[] = "/opt/curve/bin/diff";
@@ -85,6 +86,7 @@ enum {
 	STRIPCR_OPT,
 	TSIZE_OPT,
 	DIFFPROG_OPT,
+	VERSION_OPT,
 };
 
 static struct option longopts[] = {
@@ -101,6 +103,7 @@ static struct option longopts[] = {
 	{ "strip-trailing-cr",		no_argument,		NULL,	STRIPCR_OPT },
 	{ "tabsize",			required_argument,	NULL,	TSIZE_OPT },
 	{ "help",			no_argument,		NULL,	HELP_OPT },
+	{ "version",			no_argument,		NULL,	VERSION_OPT },
 	{ "text",			no_argument,		NULL,	'a' },
 	{ "ignore-blank-lines",		no_argument,		NULL,	'B' },
 	{ "ignore-space-change",	no_argument,		NULL,	'b' },
@@ -295,6 +298,10 @@ main(int argc, char **argv)
 			    INT_MAX, &errstr);
 			if (errstr)
 				errx(2, "width is %s: %s", errstr, optarg);
+			break;
+		case VERSION_OPT:
+			credere_version();
+			exit(0);
 			break;
 		case HELP_OPT:
 			for (i = 0; help_msg[i] != NULL; i++)

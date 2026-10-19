@@ -41,6 +41,7 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "credere-version.h"
 #include "common.h"
 #include "util.h"
 #include "backupfile.h"
@@ -403,7 +404,7 @@ fetchname(const char *at, bool *exists, int strip_leading)
 void
 version(void)
 {
-	printf("patch 2.0-12u11 FreeBSD\n");
+	credere_version();
 	my_exit(EXIT_SUCCESS);
 }
 

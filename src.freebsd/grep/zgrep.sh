@@ -97,7 +97,8 @@ do
 	    shift
 	    ;;
 	-V|--version)
-	    exec ${grep} -V
+	    echo "${prg} (credere) @CREDERE_VERSION@"
+	    exit 0
 	    ;;
 	--*)
 	    grep_args="${grep_args} $1"

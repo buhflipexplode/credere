@@ -5,6 +5,7 @@ extra_args = [
 stdbuf_prog = executable(
     'stdbuf',
     ['stdbuf.c'],
+    include_directories: inc,
     install: true,
     c_args: extra_args,
 )

@@ -73,6 +73,15 @@ else
     endif
 endif
 
+# The version that the programs print for --version (include/credere-version.h):
+# the version of the upstream release that the tree is based on, which
+# project() holds, plus Curve's suffix.
+credere_version = meson.project_version() + '-curve'
+add_project_arguments('-DCREDERE_VERSION="@0@"'.format(credere_version), language: langs)
+# the same version for the scripts, which have @CREDERE_VERSION@ in them
+version_conf = configuration_data()
+version_conf.set('CREDERE_VERSION', credere_version)
+
 # Build everything with _GNU_SOURCE enabled
 add_project_arguments('-D_GNU_SOURCE', language: langs)
 

@@ -84,6 +84,8 @@
 #include <errno.h>
 #include <poll.h>
 
+#include "credere-version.h"
+
 /*
  * "from" is first in range of changed lines; "to" is last+1
  * from=to=line after point of insertion for added lines.
@@ -163,7 +165,6 @@ static void increase(void);
 static void usage(void);
 static void printrange(FILE *, struct range *);
 
-static const char diff3_version[] = "FreeBSD diff3 20260213";
 
 enum {
 	DIFFPROG_OPT,
@@ -1008,7 +1009,7 @@ main(int argc, char **argv)
 			usage();
 			exit(0);
 		case VERSION_OPT:
-			printf("%s\n", diff3_version);
+			credere_version();
 			exit(0);
 		}
 	}

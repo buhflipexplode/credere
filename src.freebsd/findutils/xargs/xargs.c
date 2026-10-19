@@ -53,6 +53,7 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "credere-version.h"
 #include "pathnames.h"
 
 static void	parse_input(FILE *, int, char *[]);
@@ -88,6 +89,8 @@ static volatile int childerr;
 
 extern char **environ;
 
+#define	VERSION_OPT	(CHAR_MAX + 1)
+
 static const char *optstr = "+0a:d:E:e::I:i::J:L:l::n:oP:pR:S:s:rtx";
 
 static const struct option long_options[] =
@@ -106,6 +109,7 @@ static const struct option long_options[] =
 	{"no-run-if-empty",	no_argument,		NULL,	'r'},
 	{"null",		no_argument,		NULL,	'0'},
 	{"verbose",		no_argument,		NULL,	't'},
+	{"version",		no_argument,		NULL,	VERSION_OPT},
 
 	{NULL,			no_argument,		NULL,	0},
 };
@@ -258,6 +262,9 @@ main(int argc, char *argv[])
 		case '0':
 			zflag = 1;
 			break;
+		case VERSION_OPT:
+			credere_version();
+			exit(0);
 		case '?':
 		default:
 			usage();

@@ -38,6 +38,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <getopt.h>
+#include <limits.h>
 #include <nl_types.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -48,9 +49,12 @@
 
 #include <libutil.h>
 
+#include "credere-version.h"
 #include "extern.h"
 
 bool	bflag, lflag, sflag, xflag, zflag;
+
+#define	VERSION_OPT	(CHAR_MAX + 1)
 
 static const struct option long_opts[] =
 {
@@ -60,6 +64,7 @@ static const struct option long_opts[] =
 	{"bytes",	required_argument,	NULL, 'n'},
 	{"silent",	no_argument,		NULL, 's'},
 	{"quiet",	no_argument,		NULL, 's'},
+	{"version",	no_argument,		NULL, VERSION_OPT},
 	{NULL,		no_argument,		NULL, 0}
 };
 
@@ -141,6 +146,10 @@ main(int argc, char *argv[])
 			break;
 		case 'z':		/* compare size first */
 			zflag = true;
+			break;
+		case VERSION_OPT:
+			credere_version();
+			exit(0);
 			break;
 		case '?':
 		default:

@@ -45,6 +45,8 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "credere-version.h"
+
 static int	 check(const char *);
 static int	 portable(const char *);
 static void	 usage(void);
@@ -57,6 +59,11 @@ main(int argc, char *argv[])
 {
 	int ch, rval;
 	const char *arg;
+
+	if (argc > 1 && strcmp(argv[1], "--version") == 0) {
+		credere_version();
+		exit(0);
+	}
 
 	while ((ch = getopt(argc, argv, "pP")) > 0) {
 		switch (ch) {

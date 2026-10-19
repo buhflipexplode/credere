@@ -33,10 +33,10 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "credere-version.h"
 #include "diff.h"
 #include "xmalloc.h"
 
-static const char diff_version[] = "FreeBSD diff 20260206";
 bool	 lflag, Nflag, Pflag, rflag, sflag, Tflag, cflag;
 bool	 ignore_file_case, suppress_common, color, noderef;
 static bool help = false;
@@ -381,7 +381,7 @@ main(int argc, char **argv)
 			noderef = true;
 			break;
 		case OPT_VERSION:
-			printf("%s\n", diff_version);
+			credere_version();
 			exit(0);
 		default:
 			usage();

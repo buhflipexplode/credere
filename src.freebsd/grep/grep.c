@@ -48,6 +48,7 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "credere-version.h"
 #include "grep.h"
 
 const char	*errstr[] = {
@@ -59,7 +60,6 @@ const char	*errstr[] = {
 /* 5*/	"\t[--context=num] [--directories=action] [--label] [--line-buffered]\n",
 /* 6*/	"\t[--null] [pattern] [file ...]\n",
 /* 7*/	"Binary file %s matches\n",
-/* 8*/	"%s (BSD grep, GNU compatible) %s\n",
 };
 
 /* Flags passed to regcomp() and regexec() */
@@ -555,7 +555,7 @@ main(int argc, char *argv[])
 			filebehave = FILE_MMAP;
 			break;
 		case 'V':
-			printf(errstr[8], getprogname(), VERSION);
+			credere_version();
 			exit(0);
 		case 'v':
 			vflag = true;

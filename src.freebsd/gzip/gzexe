@@ -20,6 +20,14 @@
 #
 
 # The number of lines plus one in the on-the-fly decompression script
+# --version, as in the other programs of credere
+case $1 in
+--version)
+	echo "$(basename "$0") (credere) @CREDERE_VERSION@"
+	exit 0
+	;;
+esac
+
 lines=19
 
 # A simple string to recognize already compressed files

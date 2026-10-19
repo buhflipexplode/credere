@@ -29,10 +29,13 @@
 #include <err.h>
 #include <errno.h>
 #include <getopt.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+
+#include "credere-version.h"
 
 #ifndef LIBSTDBUF
 #define	LIBSTDBUF	"/usr/lib/libstdbuf.so"
@@ -81,10 +84,13 @@ usage(void)
 	exit(125);
 }
 
+#define	VERSION_OPT	(CHAR_MAX + 1)
+
 static const struct option long_options[] = {
 	{"error",	required_argument,	NULL, 'e'},
 	{"input",	required_argument,	NULL, 'i'},
 	{"output",	required_argument,	NULL, 'o'},
+	{"version",	no_argument,		NULL, VERSION_OPT},
 	{NULL,		no_argument,		NULL, 0}
 };
 
@@ -108,6 +114,9 @@ main(int argc, char *argv[])
 		case 'o':
 			obuf = optarg;
 			break;
+		case VERSION_OPT:
+			credere_version();
+			exit(0);
 		default:
 			usage();
 			break;

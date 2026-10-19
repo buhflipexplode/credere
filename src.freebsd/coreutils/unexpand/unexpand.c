@@ -44,6 +44,8 @@
 #include <wchar.h>
 #include <wctype.h>
 
+#include "credere-version.h"
+
 static int	all;
 static int	nstops;
 static int	tabstops[100];
@@ -59,6 +61,10 @@ main(int argc, char *argv[])
 	char *filename;
 
 	setlocale(LC_CTYPE, "");
+	if (argc > 1 && strcmp(argv[1], "--version") == 0) {
+		credere_version();
+		exit(0);
+	}
 
 	nstops = 1;
 	tabstops[0] = 8;

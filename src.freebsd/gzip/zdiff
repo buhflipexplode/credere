@@ -26,6 +26,14 @@
 #
 
 # Set $prog based on $0
+# --version, as in the other programs of credere
+case $1 in
+--version)
+	echo "$(basename "$0") (credere) @CREDERE_VERSION@"
+	exit 0
+	;;
+esac
+
 case $0 in
 	*cmp)	prog=cmp
 		;;

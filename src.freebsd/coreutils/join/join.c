@@ -47,6 +47,8 @@
 #include <unistd.h>
 #include <wchar.h>
 
+#include "credere-version.h"
+
 /*
  * There's a structure per input file which encapsulates the state of the
  * file.  We repeatedly read lines from each file until we've read in all
@@ -112,6 +114,10 @@ main(int argc, char *argv[])
 	char *end;
 
 	setlocale(LC_ALL, "");
+	if (argc > 1 && strcmp(argv[1], "--version") == 0) {
+		credere_version();
+		exit(0);
+	}
 
 	F1 = &input1;
 	F2 = &input2;

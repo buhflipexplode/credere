@@ -48,6 +48,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "credere-version.h"
 #include "find.h"
 
 time_t now;			/* time find was run */
@@ -86,6 +87,11 @@ main(int argc, char *argv[])
 	int Hflag, Lflag, ch;
 
 	(void)setlocale(LC_ALL, "");
+
+	if (argc > 1 && strcmp(argv[1], "--version") == 0) {
+		credere_version();
+		exit(0);
+	}
 
 	(void)time(&now);	/* initialize the time-of-day */
 

@@ -31,7 +31,11 @@ install_man('gzip.1')
 
 foreach s: [ 'gzexe', 'zdiff', 'zforce', 'zmore', 'znew' ]
     install_data(
-        s,
+        configure_file(
+            input : s,
+            output : s,
+            configuration : version_conf,
+        ),
         install_dir : bindir,
         install_mode : 'rwxr-xr-x',
     )

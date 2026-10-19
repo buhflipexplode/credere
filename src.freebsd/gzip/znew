@@ -20,6 +20,14 @@
 #
 
 # Return 0 if the first arg file size is smaller than the second, 1 otherwise.
+# --version, as in the other programs of credere
+case $1 in
+--version)
+	echo "$(basename "$0") (credere) @CREDERE_VERSION@"
+	exit 0
+	;;
+esac
+
 smaller () {
 	a=`du -k "$1" | awk '{ print $1 }'`
 	b=`du -k "$2" | awk '{ print $1 }'`

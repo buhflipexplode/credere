@@ -37,8 +37,6 @@
 
 extern const char		*errstr[];
 
-#define	VERSION		"2.6.0-FreeBSD"
-
 #define	GREP_FIXED	0
 #define	GREP_BASIC	1
 #define	GREP_EXTENDED	2

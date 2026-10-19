@@ -129,6 +129,8 @@ enum filetype {
 #define ZSTD_MAGIC	"\050\265\057\375"
 #endif
 
+#include "credere-version.h"
+
 #define GZ_SUFFIX	".gz"
 
 #define BUFLEN		(64 * 1024)
@@ -2204,7 +2206,7 @@ static void
 display_version(void)
 {
 
-	fprintf(stderr, "%s\n", gzip_version);
+	credere_version();
 	exit(0);
 }
 

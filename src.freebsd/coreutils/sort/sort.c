@@ -50,6 +50,7 @@
 #include "coll.h"
 #include "file.h"
 #include "sort.h"
+#include "credere-version.h"
 
 #define	OPTIONS	"bcCdfghik:Mmno:RrsS:t:T:uVz"
 
@@ -1149,7 +1150,7 @@ main(int argc, char **argv)
 			}
 				break;
 			case VERSION_OPT:
-				printf("%s\n", VERSION);
+				credere_version();
 				exit(EXIT_SUCCESS);
 				/* NOTREACHED */
 				break;

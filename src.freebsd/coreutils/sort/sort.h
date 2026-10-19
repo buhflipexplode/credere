@@ -39,7 +39,6 @@
 
 #include <sys/types.h>
 
-#define	VERSION	"2.3-FreeBSD"
 
 #define	getstr(n)	 nlsstr[n]
 

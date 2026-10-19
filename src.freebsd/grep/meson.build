@@ -6,11 +6,15 @@ grep_prog = executable(
     install : true,
 )
 
+zgrep_script = configure_file(
+    input : 'zgrep.sh',
+    output : 'zgrep',
+    configuration : version_conf,
+)
 install_data(
-    'zgrep.sh',
+    zgrep_script,
     install_dir : bindir,
     install_mode : 'rwxr-xr-x',
-    rename : 'zgrep',
 )
 
 install_man('grep.1')

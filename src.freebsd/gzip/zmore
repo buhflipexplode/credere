@@ -25,6 +25,14 @@
 #
 
 # Pull out any command line flags so we can pass them to more/less
+# --version, as in the other programs of credere
+case $1 in
+--version)
+	echo "$(basename "$0") (credere) @CREDERE_VERSION@"
+	exit 0
+	;;
+esac
+
 flags=
 while test $# -ne 0; do
 	case "$1" in

@@ -121,6 +121,40 @@ What the option changes
   ``unexpand.1`` is a copy of ``expand.1`` instead of a link to it, because
   ``expand`` is not built.
 
+Version output
+==============
+
+Every program that the subset builds prints one line for ``--version``, on
+standard output, and exits with status 0::
+
+    NAME (credere) VERSION
+
+``NAME`` is the name that the program was run under (``egrep`` for the link
+to ``grep``, ``gunzip`` for the link to ``gzip``). ``VERSION`` is the version
+of the upstream release that the tree is based on, ``15.1.2`` as ``project()``
+in ``meson.build`` holds it, plus the suffix ``-curve``: ``15.1.2-curve``.
+``meson.build`` builds the string from ``meson.project_version()`` and passes
+it as ``CREDERE_VERSION`` to the C compiler and, for the scripts, as
+``@CREDERE_VERSION@``. A merge of a later upstream release changes the
+``project()`` line and so the version, with no further edit. The line has no
+copyright text after it.
+
+The programs that print it are ``awk`` (also as ``-version``), ``grep`` (with
+``egrep`` and ``fgrep``, ``-V`` too), ``find``, ``xargs``, ``sort``, ``join``,
+``unexpand``, ``pathchk``, ``stdbuf``, ``diff``, ``diff3``, ``sdiff``,
+``cmp``, ``patch`` (``-v`` too), ``gzip`` and its links (``-V`` too), and the
+scripts ``zdiff``, ``zforce``, ``zmore``, ``znew``, ``gzexe`` and ``zgrep``
+with their links. The earlier output named the BSD program (``grep (BSD grep,
+GNU compatible) 2.6.0-FreeBSD``, ``sort 2.3-FreeBSD``, ``awk version
+20250804``, ``FreeBSD gzip 20190107`` on standard error).
+
+``--version`` is meant for a person and for a check that a program is the
+right one. A script that tests the output for the word ``GNU`` does not find
+it; Curve's build scripts do not test for it.
+
+``include/credere-version.h`` holds the one function-like macro that prints
+the line. It is new and 0BSD.
+
 Changes from upstream
 =====================
 
@@ -158,6 +192,11 @@ Phase 3 programs (find, sort, grep, xargs, stdbuf, pathchk)
   character that is not part of a word.
 * pathchk: an empty name is an error with or without ``-p`` and ``-P``, and
   ``-p`` accepts a component that starts with ``-`` (only ``-P`` rejects it).
+
+Version string
+
+* All programs: ``--version`` prints ``NAME (credere) VERSION`` (see
+  `Version output`_).
 
 License cleanup
 

@@ -18,6 +18,14 @@
 # ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 # OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 #
+# --version, as in the other programs of credere
+case $1 in
+--version)
+	echo "$(basename "$0") (credere) @CREDERE_VERSION@"
+	exit 0
+	;;
+esac
+
 prog=`basename $0`
 USAGE="usage: $prog file ..."
 if test $# -eq 0; then

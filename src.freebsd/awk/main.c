@@ -22,7 +22,6 @@ ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
 THIS SOFTWARE.
 ****************************************************************/
 
-const char	*version = "version 20250804";
 
 #define DEBUG
 #include <stdio.h>
@@ -32,6 +31,7 @@ const char	*version = "version 20250804";
 #include <string.h>
 #include <signal.h>
 #include "awk.h"
+#include "credere-version.h"
 
 extern	char	**environ;
 extern	int	nfields;
@@ -167,7 +167,7 @@ int main(int argc, char *argv[])
 	symtab = makesymtab(NSYMTAB/NSYMTAB);
 	while (argc > 1 && argv[1][0] == '-' && argv[1][1] != '\0') {
 		if (strcmp(argv[1], "-version") == 0 || strcmp(argv[1], "--version") == 0) {
-			printf("awk %s\n", version);
+			credere_version();
 			return 0;
 		}
 		if (strcmp(argv[1], "--") == 0) {	/* explicit end of args */
@@ -210,7 +210,7 @@ int main(int argc, char *argv[])
 			dbg = atoi(&argv[1][2]);
 			if (dbg == 0)
 				dbg = 1;
-			printf("awk %s\n", version);
+			credere_version();
 			break;
 		default:
 			WARNING("unknown option %s ignored", argv[1]);
