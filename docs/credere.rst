@@ -153,6 +153,9 @@ Phase 3 programs (find, sort, grep, xargs, stdbuf)
 * grep: GNU options and messages.
 * xargs: GNU exit statuses, empty input and options.
 * stdbuf: stop option parsing at the command.
+* grep: ``-F`` matches after a NUL byte in a line; in a binary file a NUL
+  byte ends a line, as in GNU grep, and ``-w`` takes a NUL byte for a
+  character that is not part of a word.
 
 License cleanup
 

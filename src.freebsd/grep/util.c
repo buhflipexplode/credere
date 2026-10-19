@@ -329,7 +329,7 @@ procfile(const char *fn)
 	mode_t s;
 	int lines;
 	off_t off;
-	bool line_matched;
+	bool line_matched, had_eol;
 
 	if (strcmp(fn, "-") == 0) {
 		fn = label != NULL ? label : errstr[1];
@@ -393,7 +393,8 @@ procfile(const char *fn)
 		    pc.ln.len == 0)
 			break;
 
-		if (pc.ln.len > 0 && pc.ln.dat[pc.ln.len - 1] == fileeol)
+		had_eol = pc.ln.dat[pc.ln.len - 1] == fileeol;
+		if (had_eol)
 			--pc.ln.len;
 		pc.ln.line_no++;
 
@@ -414,6 +415,50 @@ procfile(const char *fn)
 				break;
 			continue;
 		}
+
+		/*
+		 * In a binary file a NUL byte ends a line as well, as in GNU
+		 * grep: -c counts the pieces that are selected and -v selects
+		 * a piece that does not match.  Nothing is printed for such a
+		 * file, so the pieces only count.
+		 */
+		if (pc.binary && binbehave == BINFILE_BIN &&
+		    memchr(pc.ln.dat, '\0', pc.ln.len) != NULL) {
+			char *dat, *piece, *nul;
+			size_t len;
+			bool halt;
+
+			dat = pc.ln.dat;
+			len = pc.ln.len;
+			halt = false;
+			for (piece = dat; piece != NULL; ) {
+				nul = memchr(piece, '\0', dat + len - piece);
+				pc.ln.dat = piece;
+				pc.ln.len = (nul != NULL ? nul : dat + len) -
+				    piece;
+				pc.matchidx = 0;
+				pc.lnstart = 0;
+				if (procline(&pc) == !vflag) {
+					++lines;
+					if (mflag && --mcount <= 0) {
+						halt = true;
+						break;
+					}
+					if (lflag || qflag)
+						break;
+				}
+				piece = nul != NULL ? nul + 1 : NULL;
+				/* A final NUL ends the last line of the file. */
+				if (piece == dat + len && !had_eol)
+					piece = NULL;
+			}
+			pc.ln.dat = dat;
+			pc.ln.len = len;
+			if (halt)
+				break;
+			continue;
+		}
+
 		line_matched = procline(&pc) == !vflag;
 		if (line_matched)
 			++lines;
@@ -452,32 +497,64 @@ procfile(const char *fn)
  * config, but in other scenarios such as building against libgnuregex or on
  * some non-FreeBSD OSes.
  */
+/*
+ * Find the first occurrence of the len bytes of needle in the n bytes at hay,
+ * ignoring case if icase is set.  Neither string is NUL-terminated and both
+ * may hold NUL bytes: a line of a binary file can have a NUL in front of the
+ * match, and the search must go on past it.
+ */
+static const char *
+litsearch(const char *hay, size_t n, const char *needle, size_t len,
+    bool icase)
+{
+	const char *p;
+	size_t i, j;
+
+	if (len > n)
+		return (NULL);
+	if (len == 0)
+		return (hay);
+	if (!icase) {
+		for (i = 0; i <= n - len; i++) {
+			p = memchr(hay + i, (unsigned char)needle[0],
+			    n - len + 1 - i);
+			if (p == NULL)
+				return (NULL);
+			i = p - hay;
+			if (memcmp(p, needle, len) == 0)
+				return (p);
+		}
+		return (NULL);
+	}
+	for (i = 0; i <= n - len; i++) {
+		for (j = 0; j < len; j++)
+			if (tolower((unsigned char)hay[i + j]) !=
+			    tolower((unsigned char)needle[j]))
+				break;
+		if (j == len)
+			return (hay + i);
+	}
+	return (NULL);
+}
+
 static int
 litexec(const struct pat *pat, const char *string, size_t nmatch,
     regmatch_t pmatch[])
 {
-	char *(*strstr_fn)(const char *, const char *);
-	char *sub, *subject;
-	const char *search;
+	const char *search, *sub;
 	size_t idx, n, ofs, stringlen;
 
-	if (cflags & REG_ICASE)
-		strstr_fn = strcasestr;
-	else
-		strstr_fn = strstr;
 	idx = 0;
 	ofs = pmatch[0].rm_so;
 	stringlen = pmatch[0].rm_eo;
 	if (ofs >= stringlen)
 		return (REG_NOMATCH);
-	subject = strndup(string, stringlen);
-	if (subject == NULL)
-		return (REG_ESPACE);
 	for (n = 0; ofs < stringlen;) {
-		search = (subject + ofs);
-		if ((unsigned long)pat->len > strlen(search))
+		search = (string + ofs);
+		if ((size_t)pat->len > stringlen - ofs)
 			break;
-		sub = strstr_fn(search, pat->pat);
+		sub = litsearch(search, stringlen - ofs, pat->pat, pat->len,
+		    (cflags & REG_ICASE) != 0);
 		/*
 		 * Ignoring the empty string possibility due to context: grep optimizes
 		 * for empty patterns and will never reach this point.
@@ -496,7 +573,6 @@ litexec(const struct pat *pat, const char *string, size_t nmatch,
 			/* We only needed to know if we match or not */
 			break;
 	}
-	free(subject);
 	if (n > 0 && nmatch > 0)
 		for (n = idx; n < nmatch; ++n)
 			pmatch[n].rm_so = pmatch[n].rm_eo = -1;
@@ -608,13 +684,20 @@ procline(struct parsec *pc)
 				continue;
 			/* Check for whole word match */
 			if (wflag) {
+				/*
+				 * A NUL byte next to the match is not a word
+				 * character; sscanf() would see the end of
+				 * the string there and fail.
+				 */
 				wbegin = wend = L' ';
 				if (pmatch.rm_so != 0 &&
+				    pc->ln.dat[pmatch.rm_so - 1] != '\0' &&
 				    sscanf(&pc->ln.dat[pmatch.rm_so - 1],
 				    "%lc", &wbegin) != 1)
 					r = REG_NOMATCH;
 				else if ((size_t)pmatch.rm_eo !=
 				    pc->ln.len &&
+				    pc->ln.dat[pmatch.rm_eo] != '\0' &&
 				    sscanf(&pc->ln.dat[pmatch.rm_eo],
 				    "%lc", &wend) != 1)
 					r = REG_NOMATCH;
