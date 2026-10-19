@@ -1,3 +1,5 @@
 subdir('find')
-subdir('locate')
+if not curve
+    subdir('locate')
+endif
 subdir('xargs')

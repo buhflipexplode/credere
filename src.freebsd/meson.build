@@ -6,6 +6,19 @@ subdir('compat')
 # public util library
 subdir('util')
 
+# The subset that Curve uses (docs/credere.rst) builds nothing else.
+if curve
+    subdir('awk')
+    subdir('grep')
+    subdir('patch')
+    subdir('gzip')
+    subdir('libstdbuf')
+    subdir('coreutils')
+    subdir('diffutils')
+    subdir('findutils')
+    subdir_done()
+endif
+
 # dbcompat library
 
 dbinc = include_directories('dbinclude')

@@ -6,4 +6,9 @@ unexpand_prog = executable(
 )
 
 # references expand in another dir
-install_symlink('unexpand.1', pointing_to: 'expand.1', install_dir: man1dir)
+if curve
+    # expand is not built in the subset, so the link would dangle
+    install_data('../expand/expand.1', install_dir: man1dir, rename: 'unexpand.1')
+else
+    install_symlink('unexpand.1', pointing_to: 'expand.1', install_dir: man1dir)
+endif

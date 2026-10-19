@@ -50,3 +50,12 @@ endforeach
 
 install_symlink('zless', pointing_to: 'zmore', install_dir: bindir)
 install_symlink('zless.1', pointing_to: 'zmore.1', install_dir: man1dir)
+
+# The subset replaces the pager scripts and the compress link of the bzip2,
+# xz and ncompress packages, which are named after the compressor.
+if curve
+    foreach l: ['bzmore', 'bzless', 'lzmore', 'lzless', 'xzmore', 'xzless']
+        install_symlink(l, pointing_to: 'zmore', install_dir: bindir)
+    endforeach
+    install_symlink('uncompress', pointing_to: 'gzip', install_dir: bindir)
+endif

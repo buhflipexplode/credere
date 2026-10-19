@@ -1,6 +1,6 @@
 project(
     'chimerautils',
-    ['c', 'cpp'],
+    ['c'],
     version: '15.1.2',
     default_options: [
         'c_std=c99',
@@ -12,6 +12,16 @@ project(
     meson_version: '>=0.61'
 )
 
+# -Dsubset=curve builds only the programs that Curve uses (docs/credere.rst).
+# It needs a C compiler and byacc, and none of libacl, libxo, flex, a C++
+# compiler or the optional libraries.
+curve = get_option('subset') == 'curve'
+langs = ['c']
+if not curve
+    add_languages('cpp', native: false)
+    langs += ['cpp']
+endif
+
 # to be reused
 bindir = get_option('bindir')
 sbindir = get_option('sbindir')
@@ -21,10 +31,9 @@ man8dir = join_paths(get_option('mandir'), 'man8')
 tiny = get_option('tiny')
 
 cc = meson.get_compiler('c')
-cpp = meson.get_compiler('cpp')
 
 # FreeBSD code sometimes ignores things
-add_global_arguments(['-Wno-unused-result'], language: ['c', 'cpp'])
+add_global_arguments(['-Wno-unused-result'], language: langs)
 
 # Avoid a pointless warning in some programs
 if cc.has_argument('-Wstring-plus-int')
@@ -32,16 +41,19 @@ if cc.has_argument('-Wstring-plus-int')
 endif
 
 # Find lex
-lex_prog = find_program('flex', 'lex', required: true)
-lex = generator(
-    lex_prog,
-    output: ['@BASENAME@.c'],
-    arguments: ['-o', '@OUTPUT0@', '@INPUT@'],
-)
+if not curve
+    lex_prog = find_program('flex', 'lex', required: true)
+    lex = generator(
+        lex_prog,
+        output: ['@BASENAME@.c'],
+        arguments: ['-o', '@OUTPUT0@', '@INPUT@'],
+    )
+endif
 
 # Find yacc
 # (With help from libxkbcommon at https://github.com/xkbcommon/libxkbcommon)
-byacc = find_program('byacc', required: false)
+# (The subset requires byacc, so that no Bison code ends up in the programs.)
+byacc = find_program('byacc', required: curve)
 if byacc.found()
     yacc = generator(
         byacc,
@@ -62,16 +74,23 @@ else
 endif
 
 # Build everything with _GNU_SOURCE enabled
-add_project_arguments('-D_GNU_SOURCE', language: ['c', 'cpp'])
+add_project_arguments('-D_GNU_SOURCE', language: langs)
 
 # Always use 64-bit file offsets on glibc
-add_project_arguments('-D_FILE_OFFSET_BITS=64', language: ['c', 'cpp'])
+add_project_arguments('-D_FILE_OFFSET_BITS=64', language: langs)
 
 # Determine whether we can include config-compat.h from public compat code
-add_project_arguments('-D_CHIMERAUTILS_BUILD', language: ['c', 'cpp'])
+add_project_arguments('-D_CHIMERAUTILS_BUILD', language: langs)
 
 # Get rid of unused metadata variables
 add_project_arguments('-Dlint', language: ['c'])
+
+# The subset uses the C library's strftime instead of the compat copy
+# (src.freebsd/compat/strftime.c, whose license has an advertising clause).
+# The compat copy is not built in the subset, so a program cannot link it.
+if curve
+    add_project_arguments('-Dstrftime_bsd=strftime', language: ['c'])
+endif
 
 # locate ncurses, and try accounting for separate tinfo if necessary
 # as e.g. color ls functionality needs just terminfo and not full curses
@@ -111,22 +130,22 @@ endif
 chimera_realpath = get_option('chimera_realpath')
 
 # libacl is needed in several tools
-libacl = dependency('libacl', required: true)
+libacl = dependency('libacl', required: not curve)
 
 # bc(1) needs libedit
-libedit = dependency('libedit', required: get_option('libedit'))
+libedit = dependency('libedit', required: curve ? false : get_option('libedit'))
 
 # dc(1), install(1), sort(1), fetch(1) need libcrypto
-libcrypto = dependency('libcrypto', required: get_option('openssl'))
+libcrypto = dependency('libcrypto', required: curve ? false : get_option('openssl'))
 
 # fetch(1) needs libssl
-libssl = dependency('libssl', required: get_option('openssl'))
+libssl = dependency('libssl', required: curve ? false : get_option('openssl'))
 
 # seq(1) needs libm
 libm = cc.find_library('m', required: true)
 
 # df(1) needs libxo
-libxo = dependency('libxo', required: true)
+libxo = dependency('libxo', required: not curve)
 
 # gzip needs zlib
 zlib = dependency('zlib', required: get_option('zlib'))
@@ -159,4 +178,6 @@ endif
 # Include all of the relevant subdirectories
 subdir('include')
 subdir('src.freebsd')
-subdir('src.custom')
+if not curve
+    subdir('src.custom')
+endif

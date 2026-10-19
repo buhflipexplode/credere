@@ -1,3 +1,13 @@
+# The subset that Curve uses (docs/credere.rst) builds only these.
+if curve
+    subdir('join')
+    subdir('pathchk')
+    subdir('sort')
+    subdir('stdbuf')
+    subdir('unexpand')
+    subdir_done()
+endif
+
 subdir('basename')
 subdir('cat')
 subdir('chmod')

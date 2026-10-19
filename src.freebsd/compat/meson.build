@@ -7,7 +7,6 @@ libcompat_sources = [
     'ohash.c',
     'setmode.c',
     'strmode.c',
-    'strftime.c',
     'strptime.c',
     'stringlist.c',
     'expand_number.c',
@@ -20,6 +19,13 @@ libcompat_sources = [
     '../../src.compat/strtonum.c',
     '../../src.compat/reallocf.c',
 ]
+
+# The subset leaves out the copy of strftime(3), whose license has an
+# advertising clause; top-level meson.build maps strftime_bsd to the C
+# library's strftime.
+if not curve
+    libcompat_sources += ['strftime.c']
+endif
 
 libcompat = static_library(
     'compat',
