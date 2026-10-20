@@ -207,6 +207,20 @@ Phase 3 programs (find, sort, grep, xargs, stdbuf, pathchk)
   directory``, status 2, no message with ``-s``) and counts as a file with no
   line. The messages for ``-d``, ``-A``, ``-C`` and ``-m`` with a bad
   argument and the usage text for a bad option are those of GNU grep.
+* find: the ``,`` operator (lowest precedence, below ``-o``), ``-fls`` and
+  ``-files0-from`` (start points as NUL-ended names in a file, or ``-`` for
+  standard input; no start point may be on the command line). ``-help``,
+  ``--help`` and ``-version`` as well as ``--version``. ``-ls`` and ``-fls``
+  print the link count in three columns and escape the name as GNU find does
+  (space, backslash, control characters and bytes above 0x7e). ``-fprint``,
+  ``-fprint0``, ``-fprintf`` and ``-fls`` share the stream of a file that is
+  named twice, and ``/dev/stdout`` and ``/dev/stderr`` are the streams of
+  find itself. In the default regular expression syntax a dot does not match
+  a newline in a file name (the POSIX types do match it). The messages are
+  those of GNU find (``unknown predicate``, ``missing argument to``,
+  ``paths must precede expression``, the quoted names in the messages of a
+  missing file) and ``-printf`` prints an unknown directive as it is, with a
+  warning.
 
 Version string
 

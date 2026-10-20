@@ -66,6 +66,57 @@ volatile sig_atomic_t showinfo = 0;
 
 static char *defpath[] = { ".", NULL };
 
+char *files0_from;		/* the file of -files0-from, with the start points */
+
+/*
+ * Reads the start points of -files0-from: names that end with a NUL byte
+ * (the last one may lack it), in the file or, for "-", in standard input.
+ * Sets *bad when a name has no characters.  The array ends with NULL.
+ */
+static char **
+read_files0(const char *fn, int *bad)
+{
+	FILE *fp;
+	char **names, *line;
+	size_t cap, n, size, idx;
+	ssize_t len;
+
+	if (strcmp(fn, "-") == 0)
+		fp = stdin;
+	else if ((fp = fopen(fn, "r")) == NULL)
+		err(1, "cannot open %s for reading", qname(fn));
+
+	names = NULL;
+	line = NULL;
+	cap = n = size = idx = 0;
+	while ((len = getdelim(&line, &size, '\0', fp)) != -1) {
+		idx++;
+		if (len == 1 && line[0] == '\0') {
+			warnx("%s:%zu: invalid zero-length file name",
+			    qname(fn), idx);
+			*bad = 1;
+			continue;
+		}
+		if (n + 2 > cap) {
+			cap = cap == 0 ? 16 : cap * 2;
+			if ((names = reallocarray(names, cap,
+			    sizeof(*names))) == NULL)
+				err(1, NULL);
+		}
+		if ((names[n++] = strdup(line)) == NULL)
+			err(1, NULL);
+	}
+	if (ferror(fp))
+		err(1, "%s: read error", qname(fn));
+	if (fp != stdin)
+		(void)fclose(fp);
+	free(line);
+	if (names == NULL && (names = calloc(1, sizeof(*names))) == NULL)
+		err(1, NULL);
+	names[n] = NULL;
+	return (names);
+}
+
 /*
  * Whether the argument is a group of options of find (-H, -Ls and so on),
  * not a primary such as -type, which getopt would split into options.
@@ -77,19 +128,27 @@ isoptions(const char *arg)
 	    strspn(arg + 1, "EHLPXdfsx-") == strlen(arg + 1));
 }
 
+static void print_usage(FILE *);
 static void usage(void) __dead2;
 static void siginfo_handler(int sig __unused);
 
 int
 main(int argc, char *argv[])
 {
+	PLAN *plan;
 	char **p, **start;
-	int Hflag, Lflag, ch;
+	int Hflag, Lflag, bad, ch;
 
 	(void)setlocale(LC_ALL, "");
 
-	if (argc > 1 && strcmp(argv[1], "--version") == 0) {
+	if (argc > 1 && (strcmp(argv[1], "--version") == 0 ||
+	    strcmp(argv[1], "-version") == 0)) {
 		credere_version();
+		exit(0);
+	}
+	if (argc > 1 && (strcmp(argv[1], "--help") == 0 ||
+	    strcmp(argv[1], "-help") == 0)) {
+		print_usage(stdout);
 		exit(0);
 	}
 
@@ -155,28 +214,47 @@ main(int argc, char *argv[])
 	for (; *argv != NULL; *p++ = *argv++) {
 		if (argv[0][0] == '-')
 			break;
-		if ((argv[0][0] == '!' || argv[0][0] == '(') &&
-		    argv[0][1] == '\0')
+		if ((argv[0][0] == '!' || argv[0][0] == '(' ||
+		    argv[0][0] == ',') && argv[0][1] == '\0')
 			break;
 	}
 
-	if (p == start)
-		start = defpath;	/* no starting point: the current directory */
-	else
+	if (p != start)
 		*p = NULL;
 
 	if ((dotfd = open(".", O_RDONLY | O_CLOEXEC, 0)) < 0)
 		ftsoptions |= FTS_NOCHDIR;
 
-	exit(find_execute(find_formplan(argv), start));
+	plan = find_formplan(argv);
+	bad = 0;
+	if (files0_from != NULL) {
+		if (p != start) {
+			warnx("extra operand %s", qname(start[0]));
+			errx(1, "file operands cannot be combined with "
+			    "-files0-from");
+		}
+		start = read_files0(files0_from, &bad);
+		/* no start point: nothing to search, and no current directory */
+		if (start[0] == NULL)
+			exit(bad);
+	} else if (p == start)
+		start = defpath;	/* no starting point: the current directory */
+
+	exit(find_execute(plan, start) | bad);
+}
+
+static void
+print_usage(FILE *fp)
+{
+	(void)fprintf(fp, "%s\n%s\n",
+"usage: find [-H | -L | -P] [-EXdsx] [-f path] path ... [expression]",
+"       find [-H | -L | -P] [-EXdsx] -f path [path ...] [expression]");
 }
 
 static void
 usage(void)
 {
-	(void)fprintf(stderr, "%s\n%s\n",
-"usage: find [-H | -L | -P] [-EXdsx] [-f path] path ... [expression]",
-"       find [-H | -L | -P] [-EXdsx] -f path [path ...] [expression]");
+	print_usage(stderr);
 	exit(1);
 }
 

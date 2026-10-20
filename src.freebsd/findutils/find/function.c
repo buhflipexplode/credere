@@ -131,10 +131,15 @@ find_parsenum(PLAN *plan, const char *option, char *vp, char *endch)
 	 * a syntax error.
 	 */
 	value = strtoq(str, &endchar, 10);
-	if (value == 0 && endchar == str)
-		errx(1, "%s: %s: illegal numeric value", option, vp);
-	if (endchar[0] && endch == NULL)
-		errx(1, "%s: %s: illegal trailing character", option, vp);
+	if (endch != NULL && value == 0 && endchar == str)
+		errx(1, "invalid -size type `%s'", *str != '\0' ? str : vp);
+	if ((value == 0 && endchar == str) || (endchar[0] && endch == NULL)) {
+		/* the times have a message of their own */
+		if (strstr(option, "time") != NULL ||
+		    strstr(option, "min") != NULL)
+			errx(1, "invalid argument `%s' to `%s'", vp, option);
+		errx(1, "non-numeric argument to %s: %s", option, qname(vp));
+	}
 	if (endch)
 		*endch = endchar[0];
 	return value;
@@ -168,7 +173,7 @@ find_parsetime(PLAN *plan, const char *option, char *vp)
 
 	value = strtoq(str, &unit, 10);
 	if (value == 0 && unit == str) {
-		errx(1, "%s: %s: illegal time value", option, vp);
+		errx(1, "invalid argument `%s' to `%s'", vp, option);
 		/* NOTREACHED */
 	}
 	if (*unit == '\0')
@@ -194,7 +199,7 @@ find_parsetime(PLAN *plan, const char *option, char *vp)
 			secs += value * 604800;
 			break;
 		default:
-			errx(1, "%s: %s: bad unit '%c'", option, vp, *unit);
+			errx(1, "invalid argument `%s' to `%s'", vp, option);
 			/* NOTREACHED */
 		}
 		str = unit + 1;
@@ -202,11 +207,11 @@ find_parsetime(PLAN *plan, const char *option, char *vp)
 			break;
 		value = strtoq(str, &unit, 10);
 		if (value == 0 && unit == str) {
-			errx(1, "%s: %s: illegal time value", option, vp);
+			errx(1, "invalid argument `%s' to `%s'", vp, option);
 			/* NOTREACHED */
 		}
 		if (*unit == '\0') {
-			errx(1, "%s: %s: missing trailing unit", option, vp);
+			errx(1, "invalid argument `%s' to `%s'", vp, option);
 			/* NOTREACHED */
 		}
 	}
@@ -225,7 +230,7 @@ nextarg(OPTION *option, char ***argvp)
 	char *arg;
 
 	if ((arg = **argvp) == NULL)
-		errx(1, "%s: requires additional arguments", option->name);
+		errx(1, "missing argument to `%s'", option->name);
 	(*argvp)++;
 	return arg;
 } /* nextarg() */
@@ -369,9 +374,10 @@ c_mXXdepth(OPTION *option, char ***argvp)
 	PLAN *new;
 
 	dstr = nextarg(option, argvp);
-	if (dstr[0] == '-')
-		/* all other errors handled by find_parsenum() */
-		errx(1, "%s: %s: value must be positive", option->name, dstr);
+	/* digits only: GNU find takes no sign and no suffix here */
+	if (dstr[0] == '\0' || strspn(dstr, "0123456789") != strlen(dstr))
+		errx(1, "Expected a positive decimal integer argument to %s, "
+		    "but got %s", option->name, qname(dstr));
 
 	new = palloc(option);
 	if (option->flags & F_MAXDEPTH)
@@ -680,8 +686,7 @@ c_exec(OPTION *option, char ***argvp)
 
 	for (ap = argv = *argvp;; ++ap) {
 		if (!*ap)
-			errx(1,
-			    "%s: no terminating \";\" or \"+\"", option->name);
+			errx(1, "missing argument to `%s'", option->name);
 		if (**ap == ';')
 			break;
 		if (**ap == '+' && ap != argv && strcmp(*(ap - 1), "{}") == 0) {
@@ -691,7 +696,7 @@ c_exec(OPTION *option, char ***argvp)
 	}
 
 	if (ap == argv)
-		errx(1, "%s: no command specified", option->name);
+		errx(1, "missing argument to `%s'", option->name);
 
 	cnt = ap - *argvp + 1;
 	if (new->flags & F_EXECPLUS) {
@@ -859,9 +864,7 @@ c_fprint(OPTION *option, char ***argvp)
 
 	new = palloc(option);
 	fn = nextarg(option, argvp);
-	new->fprint_file = fopen(fn, "w");
-	if (new->fprint_file == NULL)
-		err(1, "fprint: cannot create %s", fn);
+	new->fprint_file = open_output(fn);
 
 	return (new);
 }
@@ -890,10 +893,11 @@ c_fprintf(OPTION *option, char ***argvp)
 
 	new = palloc(option);
 	fn = nextarg(option, argvp);
-	new->pf_file = fopen(fn, "w");
-	if (new->pf_file == NULL)
-		err(1, "fprintf: cannot create %s", fn);
+	new->pf_file = open_output(fn);
+	if (**argvp == NULL)
+		errx(1, "invalid argument `%s' to `%s'", fn, option->name);
 	new->pf_fmt = nextarg(option, argvp);
+	check_format(new->pf_fmt);
 
 	return (new);
 }
@@ -1154,8 +1158,13 @@ c_group(OPTION *option, char ***argvp)
 		if (gname[0] == '-' || gname[0] == '+')
 			gname++;
 		gid = atoi(gname);
-		if (gid == 0 && gname[0] != '0')
-			errx(1, "%s: %s: no such group", option->name, gname);
+		if (gid == 0 && gname[0] != '0') {
+			if (strcmp(option->name, "-group") == 0)
+				errx(1, "invalid group name or GID argument "
+				    "to -group: %s", qname(cp));
+			errx(1, "non-numeric argument to %s: %s", option->name,
+			    qname(cp));
+		}
 		gid = find_parsenum(new, option->name, cp, NULL);
 	} else
 		gid = g->gr_gid;
@@ -1232,7 +1241,7 @@ c_samefile(OPTION *option, char ***argvp)
 	else
 		error = stat(fn, &sb);
 	if (error != 0)
-		err(1, "%s", fn);
+		err(1, "%s", qname(fn));
 	new->i_data = sb.st_ino;
 	return new;
 }
@@ -1270,8 +1279,48 @@ c_links(OPTION *option, char ***argvp)
 int
 f_ls(PLAN *plan __unused, FTSENT *entry)
 {
-	printlong(entry->fts_path, entry->fts_accpath, entry->fts_statp);
+	printlong(stdout, entry->fts_path, entry->fts_accpath,
+	    entry->fts_statp);
 	return 1;
+}
+
+/*
+ * -files0-from file --
+ *
+ *	Always true.  The names of the start points are read from file (see
+ *	main()), and there must be no start point on the command line.
+ */
+PLAN *
+c_files0_from(OPTION *option, char ***argvp)
+{
+	files0_from = nextarg(option, argvp);
+	return palloc(option);
+}
+
+/*
+ * -fls file functions --
+ *
+ *	Always true - prints the current entry to file in "ls" format.
+ */
+int
+f_fls(PLAN *plan, FTSENT *entry)
+{
+	printlong(plan->fprint_file, entry->fts_path, entry->fts_accpath,
+	    entry->fts_statp);
+	return 1;
+}
+
+PLAN *
+c_fls(OPTION *option, char ***argvp)
+{
+	PLAN *new;
+
+	ftsoptions &= ~FTS_NOSTAT;
+	isoutput = 1;
+
+	new = palloc(option);
+	new->fprint_file = open_output(nextarg(option, argvp));
+	return new;
 }
 
 PLAN *
@@ -1373,7 +1422,8 @@ c_newer(OPTION *option, char ***argvp)
 	if (option->flags & F_TIME2_T) {
 		new->t_data.tv_sec = get_date(fn_or_tspec);
 		if (new->t_data.tv_sec == (time_t) -1)
-			errx(1, "Can't parse date/time: %s", fn_or_tspec);
+			errx(1, "I cannot figure out how to interpret %s as a "
+			    "date or time", qname(fn_or_tspec));
 		/* Use the seconds only in the comparison. */
 		new->t_data.tv_nsec = 999999999;
 	} else {
@@ -1382,7 +1432,7 @@ c_newer(OPTION *option, char ***argvp)
 		else
 			error = stat(fn_or_tspec, &sb);
 		if (error != 0)
-			err(1, "%s", fn_or_tspec);
+			err(1, "%s", qname(fn_or_tspec));
 		if (option->flags & F_TIME2_C)
 			new->t_data = sb.st_ctim;
 		else if (option->flags & F_TIME2_A)
@@ -1482,11 +1532,12 @@ f_perm(PLAN *plan, FTSENT *entry)
 PLAN *
 c_perm(OPTION *option, char ***argvp)
 {
-	char *perm;
+	char *perm, *permarg;
 	PLAN *new;
 	mode_t *set;
 
 	perm = nextarg(option, argvp);
+	permarg = perm;
 	ftsoptions &= ~FTS_NOSTAT;
 
 	new = palloc(option);
@@ -1500,7 +1551,7 @@ c_perm(OPTION *option, char ***argvp)
 	}
 
 	if ((set = setmode(perm)) == NULL)
-		errx(1, "%s: %s: illegal mode string", option->name, perm);
+		errx(1, "invalid mode %s", qname(permarg));
 
 	new->m_data = getmode(set, 0);
 	free(set);
@@ -1571,6 +1622,7 @@ c_printf(OPTION *option, char ***argvp)
 
 	new = palloc(option);
 	new->pf_fmt = nextarg(option, argvp);
+	check_format(new->pf_fmt);
 
 	return (new);
 }
@@ -1629,6 +1681,71 @@ f_regex(PLAN *plan, FTSENT *entry)
 	return matched;
 }
 
+/*
+ * In the default syntax of GNU find (the one of Emacs) a dot matches any
+ * byte but a newline, and a bracket expression matches a newline if it is
+ * not negated.  The POSIX syntaxes match a newline with a dot.  The pattern
+ * of the default syntax is rewritten, with each dot outside a bracket
+ * expression and a backslash pair as [^<newline>]; the result is in
+ * malloc'ed memory (or the pattern itself for the other syntaxes).
+ */
+static int regex_emacs = 1;
+
+static char *
+emacs_dot(char *pattern)
+{
+	char *out, *q;
+	const char *p;
+	int inbr;
+
+	if (!regex_emacs || (regexp_flags & REG_EXTENDED) != 0 ||
+	    strchr(pattern, '.') == NULL)
+		return (pattern);
+	if ((out = malloc(strlen(pattern) * 5 + 1)) == NULL)
+		err(1, NULL);
+	q = out;
+	inbr = 0;
+	for (p = pattern; *p != '\0'; p++) {
+		if (inbr) {
+			/* "[:" ... ":]" and the like hold a ] as well */
+			if (*p == '[' && (p[1] == ':' || p[1] == '.' ||
+			    p[1] == '=')) {
+				char kind = p[1];
+				const char *e = strstr(p + 2,
+				    kind == ':' ? ":]" : kind == '.' ? ".]" : "=]");
+
+				if (e != NULL) {
+					memcpy(q, p, e + 2 - p);
+					q += e + 2 - p;
+					p = e + 1;
+					continue;
+				}
+			}
+			if (*p == ']')
+				inbr = 0;
+			*q++ = *p;
+			continue;
+		}
+		if (*p == '\\' && p[1] != '\0') {
+			*q++ = *p++;
+			*q++ = *p;
+		} else if (*p == '[') {
+			inbr = 1;
+			*q++ = *p;
+			if (p[1] == '^')
+				*q++ = *++p;
+			if (p[1] == ']')
+				*q++ = *++p;
+		} else if (*p == '.') {
+			memcpy(q, "[^\n]", 4);
+			q += 4;
+		} else
+			*q++ = *p;
+	}
+	*q = '\0';
+	return (out);
+}
+
 PLAN *
 c_regex(OPTION *option, char ***argvp)
 {
@@ -1643,11 +1760,10 @@ c_regex(OPTION *option, char ***argvp)
 
 	pattern = nextarg(option, argvp);
 
-	if ((errcode = regcomp(pre, pattern,
-	    regexp_flags | (option->flags & F_IGNCASE ? REG_ICASE : 0))) != 0) {
+	if ((errcode = regcomp(pre, emacs_dot(pattern), regexp_flags |
+	    (option->flags & F_IGNCASE ? REG_ICASE : 0))) != 0) {
 		regerror(errcode, pre, errbuf, sizeof errbuf);
-		errx(1, "%s: %s: %s",
-		     option->flags & F_IGNCASE ? "-iregex" : "-regex",
+		errx(1, "failed to compile regular expression '%s': %s",
 		     pattern, errbuf);
 	}
 
@@ -1668,16 +1784,21 @@ PLAN *
 c_regextype(OPTION *option, char ***argvp)
 {
 	static const char *const basic[] =
-	    { "posix-basic", "emacs", "ed", "sed", "grep", NULL };
+	    { "findutils-default", "ed", "emacs", "grep", "posix-basic",
+	      "posix-minimal-basic", "sed", NULL };
 	static const char *const extended[] =
-	    { "posix-extended", "posix-egrep", "egrep", "posix-awk", "awk", NULL };
-	char *type;
+	    { "gnu-awk", "posix-awk", "awk", "posix-egrep", "egrep",
+	      "posix-extended", NULL };
+	char *type, list[512];
 	int i;
+	size_t n;
 
 	type = nextarg(option, argvp);
 	for (i = 0; basic[i] != NULL; i++)
 		if (strcmp(type, basic[i]) == 0) {
 			regexp_flags &= ~REG_EXTENDED;
+			regex_emacs = strcmp(type, "findutils-default") == 0 ||
+			    strcmp(type, "emacs") == 0;
 			return palloc(option);
 		}
 	for (i = 0; extended[i] != NULL; i++)
@@ -1685,7 +1806,19 @@ c_regextype(OPTION *option, char ***argvp)
 			regexp_flags |= REG_EXTENDED;
 			return palloc(option);
 		}
-	errx(1, "%s: %s: unknown regular expression type", option->name, type);
+	/* the names in the order of GNU find's message */
+	list[0] = '\0';
+	for (i = 0, n = 0; i < 13; i++) {
+		static const char *const order[] = {
+		    "findutils-default", "ed", "emacs", "gnu-awk", "grep",
+		    "posix-awk", "awk", "posix-basic", "posix-egrep", "egrep",
+		    "posix-extended", "posix-minimal-basic", "sed" };
+
+		n += snprintf(list + n, sizeof(list) - n, "%s%s",
+		    i > 0 ? ", " : "", qname(order[i]));
+	}
+	errx(1, "Unknown regular expression type %s; valid types are %s.",
+	    qname(type), list);
 }
 
 /* c_simple covers c_prune, c_openparen, c_closeparen, c_not, c_or, c_true, c_false */
@@ -1722,6 +1855,7 @@ PLAN *
 c_size(OPTION *option, char ***argvp)
 {
 	char *size_str;
+	const char *q;
 	PLAN *new;
 	char endch;
 	off_t scale;
@@ -1733,6 +1867,11 @@ c_size(OPTION *option, char ***argvp)
 	endch = 'c';
 	new->size_count = find_parsenum(new, option->name, size_str, &endch);
 	new->size_scale = FIND_SIZE;
+	/* the one character of the unit is all that may follow the number */
+	q = size_str + strspn(size_str, "+-");
+	q += strspn(q, "0123456789");
+	if (q[0] != '\0' && q[1] != '\0')
+		errx(1, "Invalid argument `%s' to -size", size_str);
 	if (endch != '\0') {
 		switch (endch) {
 		case 'b':                       /* blocks of 512 bytes */
@@ -1760,8 +1899,7 @@ c_size(OPTION *option, char ***argvp)
 			scale = 0x4000000000000LL;
 			break;
 		default:
-			errx(1, "%s: %s: illegal trailing character",
-				option->name, size_str);
+			errx(1, "invalid -size type `%c'", endch);
 			break;
 		}
 		new->size_scale = scale;
@@ -1875,7 +2013,7 @@ c_type(OPTION *option, char ***argvp)
 		break;
 #endif /* FTS_WHITEOUT */
 	default:
-		errx(1, "%s: %s: unknown type", option->name, typestring);
+		errx(1, "Unknown argument to %s: %c", option->name, *p);
 	}
 	types |= TYPEBIT(mask);
 	if (p[1] != ',')
@@ -1883,7 +2021,8 @@ c_type(OPTION *option, char ***argvp)
 	p++;
 	}
 	if (p[1] != '\0')
-		errx(1, "%s: %s: unknown type", option->name, typestring);
+		errx(1, "Must separate multiple arguments to %s using: ','",
+		    option->name);
 
 	new = palloc(option);
 	new->m_data = types;
@@ -1921,8 +2060,13 @@ c_user(OPTION *option, char ***argvp)
 		if( username[0] == '-' || username[0] == '+' )
 			username++;
 		uid = atoi(username);
-		if (uid == 0 && username[0] != '0')
-			errx(1, "%s: %s: no such user", option->name, username);
+		if (uid == 0 && username[0] != '0') {
+			if (strcmp(option->name, "-user") == 0)
+				errx(1, "invalid user name or UID argument "
+				    "to -user: %s", qname(cp));
+			errx(1, "non-numeric argument to %s: %s", option->name,
+			    qname(cp));
+		}
 		uid = find_parsenum(new, option->name, cp, NULL);
 	} else
 		uid = p->pw_uid;
@@ -2085,6 +2229,29 @@ f_or(PLAN *plan, FTSENT *entry)
 }
 
 /* c_or == c_simple */
+
+/*
+ * expression , expression functions --
+ *
+ *	The comma operator: both expressions are evaluated, the first one for
+ *	its effects only, and the value is that of the second.
+ */
+int
+f_comma(PLAN *plan, FTSENT *entry)
+{
+	PLAN *p;
+	int state = 0;
+
+	for (p = plan->p_data[0];
+	    p && (state = (p->execute)(p, entry)); p = p->next);
+
+	state = 0;
+	for (p = plan->p_data[1];
+	    p && (state = (p->execute)(p, entry)); p = p->next);
+	return state;
+}
+
+/* c_comma == c_simple */
 
 /*
  * -false

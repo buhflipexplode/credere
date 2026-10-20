@@ -39,8 +39,10 @@
 #include <errno.h>
 #include <fts.h>
 #include <stdio.h>
+#include <langinfo.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #include "find.h"
 
@@ -108,4 +110,82 @@ queryuser(char *argv[])
 		(void)fflush(stderr);
 	}
         return (rpmatch(resp) == 1);
+}
+
+/*
+ * qname --
+ *	Return name in quotes for a message, as GNU find does: the single
+ *	quotation marks of Unicode in a UTF-8 locale and apostrophes
+ *	otherwise.  The result is in a static buffer.
+ */
+const char *
+qname(const char *name)
+{
+	static char *buf;
+	const char *lq, *rq;
+	char *q;
+	size_t len;
+
+	if (strcasecmp(nl_langinfo(CODESET), "UTF-8") == 0) {
+		lq = "\xe2\x80\x98";
+		rq = "\xe2\x80\x99";
+	} else
+		lq = rq = "'";
+	/* the quotes, and room for a backslash and three digits a byte */
+	len = strlen(lq) + 4 * strlen(name) + strlen(rq) + 1;
+	if ((buf = reallocf(buf, len)) == NULL)
+		err(1, NULL);
+	q = stpcpy(buf, lq);
+	for (; *name != '\0'; name++) {
+		switch (*name) {
+		case '\a': q = stpcpy(q, "\\a"); continue;
+		case '\b': q = stpcpy(q, "\\b"); continue;
+		case '\f': q = stpcpy(q, "\\f"); continue;
+		case '\n': q = stpcpy(q, "\\n"); continue;
+		case '\r': q = stpcpy(q, "\\r"); continue;
+		case '\t': q = stpcpy(q, "\\t"); continue;
+		case '\v': q = stpcpy(q, "\\v"); continue;
+		case '\\': q = stpcpy(q, "\\\\"); continue;
+		}
+		if ((unsigned char)*name < ' ' || *name == 0x7f)
+			q += sprintf(q, "\\%03o", (unsigned char)*name);
+		else
+			*q++ = *name;
+	}
+	strcpy(q, rq);
+	return (buf);
+}
+
+/*
+ * open_output --
+ *	Open the file of -fprint, -fprint0, -fprintf and -fls for writing.
+ *	/dev/stdout and /dev/stderr are the streams of find itself, and a
+ *	file that an earlier primary opened is shared, so that the output
+ *	of the two goes in order and not over each other.
+ */
+FILE *
+open_output(const char *fn)
+{
+	static struct {
+		char *name;
+		FILE *fp;
+	} *files;
+	static size_t nfiles;
+	size_t i;
+	FILE *fp;
+
+	if (strcmp(fn, "/dev/stdout") == 0)
+		return (stdout);
+	if (strcmp(fn, "/dev/stderr") == 0)
+		return (stderr);
+	for (i = 0; i < nfiles; i++)
+		if (strcmp(files[i].name, fn) == 0)
+			return (files[i].fp);
+	if ((fp = fopen(fn, "w")) == NULL)
+		err(1, "%s", qname(fn));
+	if ((files = reallocarray(files, nfiles + 1, sizeof(*files))) == NULL ||
+	    (files[nfiles].name = strdup(fn)) == NULL)
+		err(1, NULL);
+	files[nfiles++].fp = fp;
+	return (fp);
 }

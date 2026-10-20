@@ -49,11 +49,53 @@
 
 /* Derived from the print routines in the ls(1) source code. */
 
-static void printlink(char *);
-static void printtime(time_t);
+static void printlink(FILE *, char *);
+static void printname(FILE *, const char *);
+static void printtime(FILE *, time_t);
+
+/*
+ * Prints a file name as GNU find does for -ls: a space, a backslash and a
+ * double quote have a backslash in front, the control characters \b \f \n
+ * \r and \t are written so, and any other control character or byte above
+ * 0x7e as a backslash and three octal digits.
+ */
+static void
+printname(FILE *fp, const char *name)
+{
+	const unsigned char *p;
+
+	for (p = (const unsigned char *)name; *p != '\0'; p++) {
+		switch (*p) {
+		case ' ':
+		case '\\':
+		case '"':
+			(void)fprintf(fp, "\\%c", *p);
+			continue;
+		case '\b':
+			(void)fputs("\\b", fp);
+			continue;
+		case '\f':
+			(void)fputs("\\f", fp);
+			continue;
+		case '\n':
+			(void)fputs("\\n", fp);
+			continue;
+		case '\r':
+			(void)fputs("\\r", fp);
+			continue;
+		case '\t':
+			(void)fputs("\\t", fp);
+			continue;
+		}
+		if (*p < ' ' || *p > '~')
+			(void)fprintf(fp, "\\%03o", *p);
+		else
+			(void)putc(*p, fp);
+	}
+}
 
 void
-printlong(char *name, char *accpath, struct stat *sb)
+printlong(FILE *fp, char *name, char *accpath, struct stat *sb)
 {
 	char modep[15];
 	struct passwd *pw = NULL;
@@ -73,27 +115,29 @@ printlong(char *name, char *accpath, struct stat *sb)
 	else
 		gname = gr->gr_name;
 
-	(void)printf("%9ju %6ju ", (uintmax_t)sb->st_ino,
+	(void)fprintf(fp, "%9ju %6ju ", (uintmax_t)sb->st_ino,
 	    (uintmax_t)(sb->st_blocks + 1) / 2);
 	(void)strmode(sb->st_mode, modep);
-	(void)printf("%s %3ju %-*s %-*s ", modep, (uintmax_t)sb->st_nlink,
+	/* strmode() ends the string with a space; the field has one */
+	modep[10] = '\0';
+	(void)fprintf(fp, "%s %3ju %-*s %-*s ", modep, (uintmax_t)sb->st_nlink,
 	    MAXLOGNAME - 1,
 	    uname, MAXLOGNAME - 1,
 	    gname);
 
 	if (S_ISCHR(sb->st_mode) || S_ISBLK(sb->st_mode))
-		(void)printf("%#8jx ", (uintmax_t)sb->st_rdev);
+		(void)fprintf(fp, "%#8jx ", (uintmax_t)sb->st_rdev);
 	else
-		(void)printf("%8"PRId64" ", sb->st_size);
-	printtime(sb->st_mtime);
-	(void)printf("%s", name);
+		(void)fprintf(fp, "%8"PRId64" ", sb->st_size);
+	printtime(fp, sb->st_mtime);
+	printname(fp, name);
 	if (S_ISLNK(sb->st_mode))
-		printlink(accpath);
-	(void)putchar('\n');
+		printlink(fp, accpath);
+	(void)putc('\n', fp);
 }
 
 static void
-printtime(time_t ftime)
+printtime(FILE *fp, time_t ftime)
 {
 	char longstring[80];
 	static time_t lnow;
@@ -119,11 +163,11 @@ printtime(time_t ftime)
 		strftime_bsd(longstring, sizeof(longstring), format, tm);
 	else
 		strlcpy(longstring, "bad date val ", sizeof(longstring));
-	fputs(longstring, stdout);
+	fputs(longstring, fp);
 }
 
 static void
-printlink(char *name)
+printlink(FILE *fp, char *name)
 {
 	ssize_t lnklen;
 	char path[MAXPATHLEN];
@@ -133,5 +177,6 @@ printlink(char *name)
 		return;
 	}
 	path[lnklen] = '\0';
-	(void)printf(" -> %s", path);
+	(void)fputs(" -> ", fp);
+	printname(fp, path);
 }

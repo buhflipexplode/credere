@@ -52,6 +52,7 @@ static OPTION const options[] = {
 	{ "!",		c_simple,	f_not,		0 },
 	{ "(",		c_simple,	f_openparen,	0 },
 	{ ")",		c_simple,	f_closeparen,	0 },
+	{ ",",		c_simple,	f_comma,	0 },
 #if HAVE_STRUCT_STAT_ST_BIRTHTIME
 	{ "-Bmin",	c_Xmin,		f_Xmin,		F_TIME_B },
 	{ "-Bnewer",	c_newer,	f_newer,	F_TIME_B },
@@ -74,10 +75,11 @@ static OPTION const options[] = {
 	{ "-execdir",	c_exec,		f_exec,		F_EXECDIR },
 	{ "-executable", c_simple,	f_executable,	0 },
 	{ "-false",	c_simple,	f_false,	0 },
+	{ "-files0-from", c_files0_from, f_always_true,	0 },
 #if HAVE_STRUCT_STAT_ST_FLAGS
 	{ "-flags",	c_flags,	f_flags,	0 },
 #endif
-// -fls
+	{ "-fls",	c_fls,		f_fls,		0 },
 	{ "-follow",	c_follow,	f_always_true,	0 },
 	{ "-fprint",	c_fprint,	f_fprint,	0 },
 	{ "-fprint0",	c_fprint,	f_fprint0,	0 },
@@ -182,8 +184,11 @@ find_create(char ***argvp)
 
 	argv = *argvp;
 
-	if ((p = lookup_option(*argv)) == NULL)
-		errx(1, "%s: unknown primary or operator", *argv);
+	if ((p = lookup_option(*argv)) == NULL) {
+		if (**argv != '-')
+			errx(1, "paths must precede expression: `%s'", *argv);
+		errx(1, "unknown predicate `%s'", *argv);
+	}
 	++argv;
 
 	new = (p->create)(p, &argv);

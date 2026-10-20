@@ -87,7 +87,8 @@ yankexpr(PLAN **planp)
 	if (node->execute == f_openparen)
 		for (tail = subplan = NULL;;) {
 			if ((next = yankexpr(planp)) == NULL)
-				errx(1, "(: missing closing ')'");
+				errx(1, "invalid expression; I was expecting to find a ')' "
+				    "somewhere but did not see one.");
 			/*
 			 * If we find a closing ')' we store the collected
 			 * subplan in our '(' node and convert the node to
@@ -97,7 +98,8 @@ yankexpr(PLAN **planp)
 			 */
 			if (next->execute == f_closeparen) {
 				if (subplan == NULL)
-					errx(1, "(): empty inner expression");
+					errx(1, "invalid expression; empty parentheses are not "
+					    "allowed.");
 				node->p_data[0] = subplan;
 				node->execute = f_expr;
 				break;
@@ -137,7 +139,7 @@ paren_squish(PLAN *plan)
 		 * '(' someplace.
 		 */
 		if (expr->execute == f_closeparen)
-			errx(1, "): no beginning '('");
+			errx(1, "you have too many ')'");
 
 		/* add the expression to our result plan */
 		if (result == NULL)
@@ -187,9 +189,10 @@ not_squish(PLAN *plan)
 				node = yanknode(&plan);
 			}
 			if (node == NULL)
-				errx(1, "!: no following expression");
+				errx(1, "expected an expression after '!'");
 			if (node->execute == f_or)
-				errx(1, "!: nothing between ! and -o");
+				errx(1, "invalid expression; you have used a binary "
+				    "operator '-o' with nothing before it.");
 			/*
 			 * If we encounter ! ( expr ) then look for nots in
 			 * the expr subplan.
@@ -233,7 +236,7 @@ or_squish(PLAN *plan)
 		 * the expr subplan.
 		 */
 		if (next->execute == f_expr)
-			next->p_data[0] = or_squish(next->p_data[0]);
+			next->p_data[0] = comma_squish(next->p_data[0]);
 
 		/* if we encounter a not then look for or's in the subplan */
 		if (next->execute == f_not)
@@ -246,11 +249,12 @@ or_squish(PLAN *plan)
 		 */
 		if (next->execute == f_or) {
 			if (result == NULL)
-				errx(1, "-o: no expression before -o");
+				errx(1, "invalid expression; you have used a binary "
+				    "operator '-o' with nothing before it.");
 			next->p_data[0] = result;
 			next->p_data[1] = or_squish(plan);
 			if (next->p_data[1] == NULL)
-				errx(1, "-o: no expression after -o");
+				errx(1, "expected an expression after '-o'");
 			return (next);
 		}
 
@@ -264,4 +268,41 @@ or_squish(PLAN *plan)
 		tail->next = NULL;
 	}
 	return (result);
+}
+
+/*
+ * comma_squish --
+ *	compresses the , operator in our search plan.  It binds weaker than
+ *	every other operator, so the plan is cut at each , of this level
+ *	and the pieces go through or_squish().
+ */
+PLAN *
+comma_squish(PLAN *plan)
+{
+	PLAN *next;		/* next node being processed */
+	PLAN *tail;		/* pointer to tail of the piece before , */
+	PLAN *result;		/* pointer to head of the piece before , */
+
+	tail = result = NULL;
+
+	while ((next = yanknode(&plan)) != NULL) {
+		if (next->execute == f_comma) {
+			if (result == NULL)
+				errx(1, "invalid expression; you have used a binary "
+				    "operator ',' with nothing before it.");
+			next->p_data[0] = or_squish(result);
+			next->p_data[1] = comma_squish(plan);
+			if (next->p_data[1] == NULL)
+				errx(1, "expected an expression after ','");
+			return (next);
+		}
+		if (result == NULL)
+			tail = result = next;
+		else {
+			tail->next = next;
+			tail = next;
+		}
+		tail->next = NULL;
+	}
+	return (or_squish(result));
 }

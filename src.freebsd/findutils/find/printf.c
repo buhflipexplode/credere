@@ -174,6 +174,24 @@ fp_strftime(FILE *fp, struct timespec ts, char mod)
 	fputs(buffer, fp);
 }
 
+/*
+ * check_format --
+ *	Looks at the format of -printf and -fprintf when find reads its
+ *	arguments.  A % at the very end is an error, as in GNU find.
+ */
+void
+check_format(const char *fmt)
+{
+	for (; *fmt != '\0'; fmt++) {
+		if (*fmt != '%')
+			continue;
+		if (fmt[1] == '\0')
+			errx(1, "error: %% at end of format string");
+		if (fmt[1] == '%')
+			fmt++;
+	}
+}
+
 void
 do_printf(PLAN *plan, FTSENT *entry, FILE *fout)
 {
@@ -185,6 +203,8 @@ do_printf(PLAN *plan, FTSENT *entry, FILE *fout)
 	ssize_t ret;
 	size_t len, textlen;
 	int c, width, prec;
+	static bool unknown_warned;
+	const char *dirstart;
 	bool flush, warned, left, zero, number;
 	FILE *dest;
 
@@ -199,6 +219,8 @@ do_printf(PLAN *plan, FTSENT *entry, FILE *fout)
 			putc(c, fout);
 			continue;
 		}
+		/* the directive as written, for one that is not known */
+		dirstart = fmt - 1;
 		/* flags, field width and precision */
 		left = zero = false;
 		width = 0;
@@ -382,7 +404,18 @@ do_printf(PLAN *plan, FTSENT *entry, FILE *fout)
 			break;
 		/* Any FeeeBSD-specific modifications here -- none yet */
 		default:
-			errx(1, "Unknown format %c '%s'", c, all);
+			/* as GNU find does: a warning, and the text as it is */
+			if (!unknown_warned) {
+				warnx("warning: unrecognized format directive "
+				    "`%.*s'", (int)(fmt - dirstart), dirstart);
+				unknown_warned = true;
+			}
+			fwrite(dirstart, 1, fmt - dirstart, fout);
+			if (c == '\0')
+				fmt--;
+			width = 0;
+			prec = -1;
+			break;
 		}
 		if (fout != dest) {
 			/* pad or cut what the directive wrote */

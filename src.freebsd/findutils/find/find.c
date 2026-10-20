@@ -151,7 +151,7 @@ find_formplan(char *argv[])
 
 	plan = paren_squish(plan);		/* ()'s */
 	plan = not_squish(plan);		/* !'s */
-	plan = or_squish(plan);			/* -o's */
+	plan = comma_squish(plan);		/* the , and -o's */
 	return (plan);
 }
 
@@ -199,7 +199,7 @@ find_execute(PLAN *plan, char *paths[])
 		case FTS_ERR:
 			(void)fflush(stdout);
 			warnx("%s: %s",
-			    entry->fts_path, strerror(entry->fts_errno));
+			    qname(entry->fts_path), strerror(entry->fts_errno));
 			exitstatus = 1;
 			continue;
 #if defined(FTS_W) && defined(FTS_WHITEOUT)
