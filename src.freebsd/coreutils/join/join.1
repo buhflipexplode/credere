@@ -40,10 +40,14 @@
 .Fl a Ar file_number | Fl v Ar file_number
 .Oc
 .Op Fl e Ar string
-.Op Fl o Ar list
+.Op Fl iz
+.Op Fl j Ar field
+.Op Fl o Ar list | Cm auto
 .Op Fl t Ar char
 .Op Fl 1 Ar field
 .Op Fl 2 Ar field
+.Op Fl -check-order | Fl -nocheck-order
+.Op Fl -header
 .Ar file1
 .Ar file2
 .Sh DESCRIPTION
@@ -84,6 +88,20 @@ line in file
 .It Fl e Ar string
 Replace empty output fields with
 .Ar string .
+.It Fl i , Fl -ignore-case
+Ignore case when the join fields are compared.
+.It Fl j Ar field
+Join on the
+.Ar field Ns 'th
+field of both
+.Ar file1
+and
+.Ar file2 .
+It is an error to name another field for a file with
+.Fl 1 ,
+.Fl 2
+or another
+.Fl j .
 .It Fl o Ar list
 The
 .Fl o
@@ -108,6 +126,18 @@ or whitespace separated.
 approach is to use multiple
 .Fl o
 options.)
+.It Fl o Cm auto
+Use the fields of the first line of each file for the output list: the
+join field, then the other fields of the first line of
+.Ar file1
+and then those of
+.Ar file2 .
+A line that has fewer fields, or only one of the files, gets empty fields
+(see
+.Fl e ) .
+It applies if no other
+.Fl o
+is given.
 .It Fl t Ar char
 Use character
 .Ar char
@@ -115,6 +145,24 @@ as a field delimiter for both input and output.
 Every occurrence of
 .Ar char
 in a line is significant.
+.It Fl z , Fl -zero-terminated
+The lines end with a NUL byte, in the input and in the output, and not with
+a newline.
+A newline is a field separator then, like a space or a tab.
+.It Fl -check-order
+Check that the input is sorted on the join field and give an error, with
+status 1, at the first line that is not.
+.It Fl -nocheck-order
+Do not check the order of the input.
+Without either option the order is checked once a line that has no pair
+has been seen, a file that is not sorted is reported once (as
+.Dq file:line: is not sorted: line ) ,
+the join goes on, and
+.Nm
+exits with 1 at the end.
+.It Fl -header
+The first line of each file is a header: it is written, as if the two lines
+were a pair, before the output of the join and is not joined.
 .It Fl v Ar file_number
 Do not display the default output, but display a line for each unpairable
 line in file
@@ -236,49 +284,27 @@ Jean Henri Dunant,<<NULL>>
 .Sh COMPATIBILITY
 For compatibility with historic versions of
 .Nm ,
-the following options are available:
-.Bl -tag -width indent
-.It Fl a
-In addition to the default output, produce a line for each unpairable line
-in both
-.Ar file1
-and
-.Ar file2 .
-.It Fl j1 Ar field
-Join on the
-.Ar field Ns 'th
-field of
-.Ar file1 .
-.It Fl j2 Ar field
-Join on the
-.Ar field Ns 'th
-field of
-.Ar file2 .
-.It Fl j Ar field
-Join on the
-.Ar field Ns 'th
-field of both
-.Ar file1
-and
-.Ar file2 .
-.It Fl o Ar list ...
-Historical implementations of
-.Nm
-permitted multiple arguments to the
+the arguments of
 .Fl o
-option.
-These arguments were of the form
+that follow it and have the form
 .Ar file_number . Ns Ar field_number
-as described
-for the current
-.Fl o
-option.
+are more elements of the list: ``-o 1.1 2.1'' is ``-o 1.1 -o 2.1''.
 This has obvious difficulties in the presence of files named
 .Pa 1.2 .
-.El
 .Pp
-These options are available only so historic shell scripts do not require
-modification and should not be used.
+The historic options
+.Fl a
+without a file number,
+.Fl j1
+and
+.Fl j2
+are not available.
+.Fl j1
+and
+.Fl j2
+are
+.Fl j
+with the field number 1 or 2.
 .Sh SEE ALSO
 .Xr awk 1 ,
 .Xr comm 1 ,

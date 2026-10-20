@@ -232,6 +232,17 @@ Phase 3 programs (find, sort, grep, xargs, stdbuf, pathchk)
   dropped. ``--help`` and the messages (``unmatched single quote``, ``cannot
   fit single argument``, ``invalid number``, ``Try 'xargs --help'``,
   ``terminated by signal``) are those of GNU xargs.
+* join: ``-i``, ``-j`` (which names one field for both files; the historic
+  ``-j1`` and ``-j2`` and a bare ``-a`` are gone), ``-o auto``, ``-z``,
+  ``--check-order``, ``--nocheck-order`` and ``--header`` (long forms
+  ``--ignore-case`` and ``--zero-terminated``). The files are read as GNU
+  join reads them: a set of lines is gathered when two lines match, so
+  ``--check-order`` ends before the pair of that set is written, and
+  without either option a file that is not sorted is reported once, after a
+  line with no pair has been seen, and join exits with 1 at the end.
+  ``-a`` and ``-v`` can be given together. The messages are those of GNU
+  join (``invalid field number``, ``incompatible join fields``, ``missing
+  operand``).
 
 Version string
 

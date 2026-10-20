@@ -39,13 +39,19 @@
 
 #include <err.h>
 #include <errno.h>
+#include <getopt.h>
+#include <langinfo.h>
 #include <limits.h>
 #include <locale.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <unistd.h>
+#include <ctype.h>
 #include <wchar.h>
+#include <wctype.h>
 
 #include "credere-version.h"
 
@@ -57,6 +63,9 @@
  */
 typedef struct {
 	char *line;		/* line */
+	char *raw;		/* the line as it was read, for messages */
+	u_long rawalloc;	/* raw allocated count */
+	u_long lineno;		/* line number in its file */
 	u_long linealloc;	/* line allocated count */
 	char **fields;		/* line field(s) */
 	u_long fieldcnt;	/* line field(s) count */
@@ -68,15 +77,21 @@ typedef struct {
 	u_long joinf;		/* join field (-1, -2, -j) */
 	int unpair;		/* output unpairable lines (-a) */
 	u_long number;		/* 1 for file 1, 2 for file 2 */
+	int jset;		/* the join field has been set */
+	const char *name;	/* file name, for messages */
+	u_long lineno;		/* lines read */
+	char *prevkey;		/* join field of the last line read */
+	int haveprev;		/* prevkey is set */
+	int warned;		/* the disorder of this file was reported */
 
+	LINE cur;		/* the line that is being looked at */
+	int havecur;		/* cur is a line (the file is not used up) */
 	LINE *set;		/* set of lines with same field */
-	int pushbool;		/* if pushback is set */
-	u_long pushback;	/* line on the stack */
 	u_long setcnt;		/* set count */
 	u_long setalloc;	/* set allocated count */
 } INPUT;
-static INPUT input1 = { NULL, 0, 0, 1, NULL, 0, 0, 0, 0 },
-    input2 = { NULL, 0, 0, 2, NULL, 0, 0, 0, 0 };
+static INPUT input1 = { .number = 1 },
+    input2 = { .number = 2 };
 
 typedef struct {
 	u_long	filenum;	/* file number */
@@ -90,130 +105,156 @@ static int joinout = 1;		/* show lines with matched join fields (-v) */
 static int needsep;		/* need separator character */
 static int spans = 1;		/* span multiple delimiters (-t) */
 static char *empty;		/* empty field replacement string (-e) */
-static wchar_t default_tabchar[] = L" \t";
+static wchar_t default_tabchar[] = L" \t\n";
 static wchar_t *tabchar = default_tabchar; /* delimiter characters (-t) */
+static int icase;		/* ignore case (-i) */
+static int eol = '\n';		/* end of line character (-z) */
+static int headerflag;		/* the first lines are headers (--header) */
+static int autoflag;		/* the output list comes from the first lines */
+static int check_order;		/* 1: --check-order, -1: --nocheck-order */
+static int seen_unpairable;	/* a line that has no pair was seen */
+static int disorder;		/* a file is not sorted (and it was said) */
 
 static int  cmp(LINE *, u_long, LINE *, u_long);
 static void fieldarg(char *);
+static void obsolete(char **);
+static u_long filearg(const char *);
+static void autolist(LINE *, LINE *);
+static void badopt(const char *, ...) __dead2;
+static void checkline(INPUT *, LINE *);
+static void header(INPUT *, INPUT *);
+static void help(void) __dead2;
+static int nextline(INPUT *, LINE *);
+static void group(INPUT *);
+static void parseline(LINE *, char *, ssize_t);
+static const char *qname(const char *);
+static void setjoin(INPUT *, u_long);
+static u_long fieldnum(const char *);
 static void joinlines(INPUT *, INPUT *);
 static int  mbscoll(const char *, const char *);
 static char *mbssep(char **, const wchar_t *);
-static void obsolete(char **);
 static void outfield(LINE *, u_long, int);
 static void outoneline(INPUT *, LINE *);
 static void outtwoline(INPUT *, LINE *, INPUT *, LINE *);
-static void slurp(INPUT *);
 static wchar_t *towcs(const char *);
-static void usage(void) __dead2;
+
+#define	CHECK_OPT	(CHAR_MAX + 1)
+#define	NOCHECK_OPT	(CHAR_MAX + 2)
+#define	HEADER_OPT	(CHAR_MAX + 3)
+#define	HELP_OPT	(CHAR_MAX + 4)
+#define	VERSION_OPT	(CHAR_MAX + 5)
+
+static const struct option long_options[] = {
+	{"ignore-case",		no_argument,		NULL, 'i'},
+	{"check-order",		no_argument,		NULL, CHECK_OPT},
+	{"nocheck-order",	no_argument,		NULL, NOCHECK_OPT},
+	{"header",		no_argument,		NULL, HEADER_OPT},
+	{"zero-terminated",	no_argument,		NULL, 'z'},
+	{"help",		no_argument,		NULL, HELP_OPT},
+	{"version",		no_argument,		NULL, VERSION_OPT},
+	{NULL,			no_argument,		NULL, 0}
+};
 
 int
 main(int argc, char *argv[])
 {
 	INPUT *F1, *F2;
-	int aflag, ch, cval, vflag;
-	char *end;
+	int ch, cval;
 
 	setlocale(LC_ALL, "");
-	if (argc > 1 && strcmp(argv[1], "--version") == 0) {
-		credere_version();
-		exit(0);
-	}
 
 	F1 = &input1;
 	F2 = &input2;
 
-	aflag = vflag = 0;
 	obsolete(argv);
-	while ((ch = getopt(argc, argv, "\01a:e:j:1:2:o:t:v:")) != -1) {
+	while ((ch = getopt_long(argc, argv, "a:e:ij:1:2:o:t:v:z",
+	    long_options, NULL)) != -1) {
 		switch (ch) {
-		case '\01':		/* See comment in obsolete(). */
-			aflag = 1;
-			F1->unpair = F2->unpair = 1;
-			break;
 		case '1':
-			if ((F1->joinf = strtol(optarg, &end, 10)) < 1)
-				errx(1, "-1 option field number less than 1");
-			if (*end)
-				errx(1, "illegal field number -- %s", optarg);
-			--F1->joinf;
+			setjoin(F1, fieldnum(optarg));
 			break;
 		case '2':
-			if ((F2->joinf = strtol(optarg, &end, 10)) < 1)
-				errx(1, "-2 option field number less than 1");
-			if (*end)
-				errx(1, "illegal field number -- %s", optarg);
-			--F2->joinf;
+			setjoin(F2, fieldnum(optarg));
 			break;
 		case 'a':
-			aflag = 1;
-			switch(strtol(optarg, &end, 10)) {
+			switch (filearg(optarg)) {
 			case 1:
 				F1->unpair = 1;
 				break;
-			case 2:
+			default:
 				F2->unpair = 1;
 				break;
-			default:
-				errx(1, "-a option file number not 1 or 2");
-				break;
 			}
-			if (*end)
-				errx(1, "illegal file number -- %s", optarg);
 			break;
 		case 'e':
 			empty = optarg;
 			break;
+		case 'i':
+			icase = 1;
+			break;
 		case 'j':
-			if ((F1->joinf = F2->joinf =
-			    strtol(optarg, &end, 10)) < 1)
-				errx(1, "-j option field number less than 1");
-			if (*end)
-				errx(1, "illegal field number -- %s", optarg);
-			--F1->joinf;
-			--F2->joinf;
+			setjoin(F1, fieldnum(optarg));
+			setjoin(F2, fieldnum(optarg));
 			break;
 		case 'o':
 			fieldarg(optarg);
 			break;
 		case 't':
 			spans = 0;
-			if (mbrtowc(&tabchar[0], optarg, MB_LEN_MAX, NULL) !=
-			    strlen(optarg))
-				errx(1, "illegal tab character specification");
+			if (optarg[0] != '\0' && (mbrtowc(&tabchar[0], optarg,
+			    MB_LEN_MAX, NULL) != strlen(optarg)))
+				errx(1, "multi-character tab %s", qname(optarg));
+			if (optarg[0] == '\0')
+				tabchar[0] = L'\0';
 			tabchar[1] = L'\0';
 			break;
 		case 'v':
-			vflag = 1;
 			joinout = 0;
-			switch (strtol(optarg, &end, 10)) {
+			switch (filearg(optarg)) {
 			case 1:
 				F1->unpair = 1;
 				break;
-			case 2:
+			default:
 				F2->unpair = 1;
 				break;
-			default:
-				errx(1, "-v option file number not 1 or 2");
-				break;
 			}
-			if (*end)
-				errx(1, "illegal file number -- %s", optarg);
 			break;
+		case 'z':
+			eol = '\0';
+			break;
+		case CHECK_OPT:
+			check_order = 1;
+			break;
+		case NOCHECK_OPT:
+			check_order = -1;
+			break;
+		case HEADER_OPT:
+			headerflag = 1;
+			break;
+		case HELP_OPT:
+			help();
+			break;
+		case VERSION_OPT:
+			credere_version();
+			exit(0);
 		case '?':
 		default:
-			usage();
+			badopt(NULL);
 		}
 	}
 	argc -= optind;
 	argv += optind;
 
-	if (aflag && vflag)
-		errx(1, "the -a and -v options are mutually exclusive");
-
-	if (argc != 2)
-		usage();
+	if (argc < 1)
+		badopt("missing operand");
+	if (argc < 2)
+		badopt("missing operand after %s", qname(argv[0]));
+	if (argc > 2)
+		badopt("extra operand %s", qname(argv[2]));
 
 	/* Open the files; "-" means stdin. */
+	F1->name = argv[0];
+	F2->name = argv[1];
 	if (!strcmp(*argv, "-"))
 		F1->fp = stdin;
 	else if ((F1->fp = fopen(*argv, "r")) == NULL)
@@ -224,28 +265,35 @@ main(int argc, char *argv[])
 	else if ((F2->fp = fopen(*argv, "r")) == NULL)
 		err(1, "%s", *argv);
 	if (F1->fp == stdin && F2->fp == stdin)
-		errx(1, "only one input file may be stdin");
+		errx(1, "both files cannot be standard input");
 
-	slurp(F1);
-	slurp(F2);
-	while (F1->setcnt && F2->setcnt) {
-		cval = cmp(F1->set, F1->joinf, F2->set, F2->joinf);
+	if (headerflag)
+		header(F1, F2);
+	F1->havecur = nextline(F1, &F1->cur);
+	F2->havecur = nextline(F2, &F2->cur);
+	if (autoflag && olistcnt == 0)
+		autolist(F1->havecur ? &F1->cur : NULL,
+		    F2->havecur ? &F2->cur : NULL);
+	while (F1->havecur && F2->havecur) {
+		cval = cmp(&F1->cur, F1->joinf, &F2->cur, F2->joinf);
 		if (cval == 0) {
 			/* Oh joy, oh rapture, oh beauty divine! */
+			group(F1);
+			group(F2);
 			if (joinout)
 				joinlines(F1, F2);
-			slurp(F1);
-			slurp(F2);
 		} else if (cval < 0) {
 			/* File 1 takes the lead... */
+			seen_unpairable = 1;
 			if (F1->unpair)
-				joinlines(F1, NULL);
-			slurp(F1);
+				outoneline(F1, &F1->cur);
+			F1->havecur = nextline(F1, &F1->cur);
 		} else {
 			/* File 2 takes the lead... */
+			seen_unpairable = 1;
 			if (F2->unpair)
-				joinlines(F2, NULL);
-			slurp(F2);
+				outoneline(F2, &F2->cur);
+			F2->havecur = nextline(F2, &F2->cur);
 		}
 	}
 
@@ -253,108 +301,173 @@ main(int argc, char *argv[])
 	 * Now that one of the files is used up, optionally output any
 	 * remaining lines from the other file.
 	 */
+	if (F1->havecur || F2->havecur)
+		seen_unpairable = 1;
 	if (F1->unpair)
-		while (F1->setcnt) {
-			joinlines(F1, NULL);
-			slurp(F1);
+		while (F1->havecur) {
+			outoneline(F1, &F1->cur);
+			F1->havecur = nextline(F1, &F1->cur);
 		}
 	if (F2->unpair)
-		while (F2->setcnt) {
-			joinlines(F2, NULL);
-			slurp(F2);
+		while (F2->havecur) {
+			outoneline(F2, &F2->cur);
+			F2->havecur = nextline(F2, &F2->cur);
 		}
+	if (disorder) {
+		fflush(stdout);
+		errx(1, "input is not in sorted order");
+	}
 	exit(0);
 }
 
-static void
-slurp(INPUT *F)
+/*
+ * Read the next line of a file into lp and check its order.  The result is
+ * 0 at the end of the file.
+ */
+static int
+nextline(INPUT *F, LINE *lp)
 {
-	LINE *lp, *lastlp, tmp;
+	char *buf = NULL;
 	size_t blen = 0;
 	ssize_t len;
-	int cnt;
-	char *bp, *buf = NULL, *fieldp;
 
-	/*
-	 * Read all of the lines from an input file that have the same
-	 * join field.
-	 */
-	F->setcnt = 0;
-	for (lastlp = NULL;; ++F->setcnt) {
-		/*
-		 * If we're out of space to hold line structures, allocate
-		 * more.  Initialize the structure so that we know that this
-		 * is new space.
-		 */
+	if ((len = getdelim(&buf, &blen, eol, F->fp)) < 0) {
+		free(buf);
+		return (0);
+	}
+	F->lineno++;
+	parseline(lp, buf, len);
+	free(buf);
+	lp->lineno = F->lineno;
+	checkline(F, lp);
+	return (1);
+}
+
+/*
+ * Make a set of the lines of a file that have the join field of the line
+ * that is being looked at, and look at the line that follows them.
+ */
+static void
+group(INPUT *F)
+{
+	LINE tmp;
+	int more;
+
+	if (F->setcnt == F->setalloc) {
+		F->setalloc += 50;
+		if ((F->set = realloc(F->set,
+		    F->setalloc * sizeof(LINE))) == NULL)
+			err(1, NULL);
+		memset(F->set + F->setalloc - 50, 0, 50 * sizeof(LINE));
+	}
+	/* the line goes into the set; the structures swap, to keep memory */
+	tmp = F->set[0];
+	F->set[0] = F->cur;
+	F->cur = tmp;
+	F->setcnt = 1;
+	for (;;) {
+		if ((more = nextline(F, &F->cur)) == 0)
+			break;
+		if (cmp(&F->cur, F->joinf, &F->set[0], F->joinf) != 0)
+			break;
 		if (F->setcnt == F->setalloc) {
-			cnt = F->setalloc;
 			F->setalloc += 50;
 			if ((F->set = realloc(F->set,
 			    F->setalloc * sizeof(LINE))) == NULL)
 				err(1, NULL);
-			memset(F->set + cnt, 0, 50 * sizeof(LINE));
-
-			/* re-set lastlp in case it moved */
-			if (lastlp != NULL)
-				lastlp = &F->set[F->setcnt - 1];
+			memset(F->set + F->setalloc - 50, 0,
+			    50 * sizeof(LINE));
 		}
+		tmp = F->set[F->setcnt];
+		F->set[F->setcnt++] = F->cur;
+		F->cur = tmp;
+	}
+	F->havecur = more;
+}
 
-		/*
-		 * Get any pushed back line, else get the next line.  Allocate
-		 * space as necessary.  If taking the line from the stack swap
-		 * the two structures so that we don't lose space allocated to
-		 * either structure.  This could be avoided by doing another
-		 * level of indirection, but it's probably okay as is.
-		 */
-		lp = &F->set[F->setcnt];
-		if (F->setcnt)
-			lastlp = &F->set[F->setcnt - 1];
-		if (F->pushbool) {
-			tmp = F->set[F->setcnt];
-			F->set[F->setcnt] = F->set[F->pushback];
-			F->set[F->pushback] = tmp;
-			F->pushbool = 0;
+/*
+ * Copy the line that was read (len bytes at buf, with its end of line
+ * character if there is one) into lp and split it into fields.
+ */
+static void
+parseline(LINE *lp, char *buf, ssize_t len)
+{
+	char *bp, *fieldp;
+
+	if (lp->linealloc <= (size_t)(len + 1)) {
+		lp->linealloc += MAX(100, len + 1 - lp->linealloc);
+		if ((lp->line =
+		    realloc(lp->line, lp->linealloc)) == NULL)
+			err(1, NULL);
+	}
+	memmove(lp->line, buf, len);
+	/* Replace trailing end of line, if it exists. */
+	if (buf[len - 1] == eol)
+		len--;
+	lp->line[len] = '\0';
+	/* the fields cut the line in pieces; keep it for the messages */
+	if (lp->rawalloc <= (size_t)len) {
+		lp->rawalloc = len + 100;
+		if ((lp->raw = realloc(lp->raw, lp->rawalloc)) == NULL)
+			err(1, NULL);
+	}
+	memcpy(lp->raw, lp->line, len + 1);
+	bp = lp->line;
+
+	/* Split the line into fields, allocate space as necessary. */
+	lp->fieldcnt = 0;
+	while ((fieldp = mbssep(&bp, tabchar)) != NULL) {
+		if (spans && *fieldp == '\0')
 			continue;
-		}
-		if ((len = getline(&buf, &blen, F->fp)) < 0) {
-			free(buf);
-			return;
-		}
-		if (lp->linealloc <= (size_t)(len + 1)) {
-			lp->linealloc += MAX(100, len + 1 - lp->linealloc);
-			if ((lp->line =
-			    realloc(lp->line, lp->linealloc)) == NULL)
+		if (lp->fieldcnt == lp->fieldalloc) {
+			lp->fieldalloc += 50;
+			if ((lp->fields = realloc(lp->fields,
+			    lp->fieldalloc * sizeof(char *))) == NULL)
 				err(1, NULL);
 		}
-		memmove(lp->line, buf, len);
-
-		/* Replace trailing newline, if it exists. */
-		if (buf[len - 1] == '\n')
-			lp->line[len - 1] = '\0';
-		bp = lp->line;
-
-		/* Split the line into fields, allocate space as necessary. */
-		lp->fieldcnt = 0;
-		while ((fieldp = mbssep(&bp, tabchar)) != NULL) {
-			if (spans && *fieldp == '\0')
-				continue;
-			if (lp->fieldcnt == lp->fieldalloc) {
-				lp->fieldalloc += 50;
-				if ((lp->fields = realloc(lp->fields,
-				    lp->fieldalloc * sizeof(char *))) == NULL)
-					err(1, NULL);
-			}
-			lp->fields[lp->fieldcnt++] = fieldp;
-		}
-
-		/* See if the join field value has changed. */
-		if (lastlp != NULL && cmp(lp, F->joinf, lastlp, F->joinf)) {
-			F->pushbool = 1;
-			F->pushback = F->setcnt;
-			break;
-		}
+		lp->fields[lp->fieldcnt++] = fieldp;
 	}
-	free(buf);
+}
+
+/*
+ * Compare the join field of a line with the one of the line before it in
+ * the file.  Unless --nocheck-order was given, a line that sorts before
+ * the one before it is said to be out of order: always with
+ * --check-order (and join ends), otherwise only once a line that has no
+ * pair has been seen, and once for each file.
+ */
+static void
+checkline(INPUT *F, LINE *lp)
+{
+	const char *key;
+	char *copy;
+	int bad;
+
+	key = lp->fieldcnt > F->joinf ? lp->fields[F->joinf] : "";
+	bad = 0;
+	if (F->haveprev && check_order != -1 &&
+	    (check_order == 1 || seen_unpairable) &&
+	    mbscoll(key, F->prevkey) < 0)
+		bad = 1;
+	if ((copy = strdup(key)) == NULL)
+		err(1, NULL);
+	free(F->prevkey);
+	F->prevkey = copy;
+	F->haveprev = 1;
+	if (!bad)
+		return;
+	if (check_order == 1) {
+		fflush(stdout);
+		errx(1, "%s:%lu: is not sorted: %s", F->name, lp->lineno,
+		    lp->raw);
+	}
+	if (!F->warned) {
+		F->warned = 1;
+		disorder = 1;
+		fflush(stdout);
+		warnx("%s:%lu: is not sorted: %s", F->name, lp->lineno,
+		    lp->raw);
+	}
 }
 
 static char *
@@ -399,13 +512,33 @@ cmp(LINE *lp1, u_long fieldno1, LINE *lp2, u_long fieldno2)
 static int
 mbscoll(const char *s1, const char *s2)
 {
-	wchar_t *w1, *w2;
+	wchar_t *w1, *w2, *w;
+	char *c1, *c2, *c;
 	int ret;
 
-	if (MB_CUR_MAX == 1)
-		return (strcoll(s1, s2));
+	if (MB_CUR_MAX == 1) {
+		if (!icase)
+			return (strcoll(s1, s2));
+		/* compare the capital forms of the bytes */
+		if ((c1 = strdup(s1)) == NULL || (c2 = strdup(s2)) == NULL)
+			err(1, NULL);
+		for (c = c1; *c != '\0'; c++)
+			*c = toupper((unsigned char)*c);
+		for (c = c2; *c != '\0'; c++)
+			*c = toupper((unsigned char)*c);
+		ret = strcoll(c1, c2);
+		free(c1);
+		free(c2);
+		return (ret);
+	}
 	if ((w1 = towcs(s1)) == NULL || (w2 = towcs(s2)) == NULL)
 		err(1, NULL);	/* XXX */
+	if (icase) {
+		for (w = w1; *w != L'\0'; w++)
+			*w = towupper(*w);
+		for (w = w2; *w != L'\0'; w++)
+			*w = towupper(*w);
+	}
 	ret = wcscoll(w1, w2);
 	free(w1);
 	free(w2);
@@ -431,16 +564,7 @@ joinlines(INPUT *F1, INPUT *F2)
 {
 	u_long cnt1, cnt2;
 
-	/*
-	 * Output the results of a join comparison.  The output may be from
-	 * either file 1 or file 2 (in which case the first argument is the
-	 * file from which to output) or from both.
-	 */
-	if (F2 == NULL) {
-		for (cnt1 = 0; cnt1 < F1->setcnt; ++cnt1)
-			outoneline(F1, &F1->set[cnt1]);
-		return;
-	}
+	/* Output the results of a join comparison, the lines of the sets. */
 	for (cnt1 = 0; cnt1 < F1->setcnt; ++cnt1)
 		for (cnt2 = 0; cnt2 < F2->setcnt; ++cnt2)
 			outtwoline(F1, &F1->set[cnt1], F2, &F2->set[cnt2]);
@@ -474,7 +598,7 @@ outoneline(INPUT *F, LINE *lp)
 			if (F->joinf != cnt)
 				outfield(lp, cnt, 0);
 	}
-	(void)printf("\n");
+	(void)putchar(eol);
 	if (ferror(stdout))
 		err(1, "stdout");
 	needsep = 0;
@@ -489,7 +613,7 @@ outtwoline(INPUT *F1, LINE *lp1, INPUT *F2, LINE *lp2)
 	if (olist)
 		for (cnt = 0; cnt < olistcnt; ++cnt)
 			if (olist[cnt].filenum == 0) {
-				if (lp1->fieldcnt >= F1->joinf)
+				if (lp1->fieldcnt > F1->joinf)
 					outfield(lp1, F1->joinf, 0);
 				else
 					outfield(lp2, F2->joinf, 0);
@@ -500,9 +624,12 @@ outtwoline(INPUT *F1, LINE *lp1, INPUT *F2, LINE *lp2)
 	else {
 		/*
 		 * Output the join field, then the remaining fields from F1
-		 * and F2.
+		 * and F2.  (A header line may lack the field in one file.)
 		 */
-		outfield(lp1, F1->joinf, 0);
+		if (lp1->fieldcnt > F1->joinf || lp2->fieldcnt <= F2->joinf)
+			outfield(lp1, F1->joinf, 0);
+		else
+			outfield(lp2, F2->joinf, 0);
 		for (cnt = 0; cnt < lp1->fieldcnt; ++cnt)
 			if (F1->joinf != cnt)
 				outfield(lp1, cnt, 0);
@@ -510,7 +637,7 @@ outtwoline(INPUT *F1, LINE *lp1, INPUT *F2, LINE *lp2)
 			if (F2->joinf != cnt)
 				outfield(lp2, cnt, 0);
 	}
-	(void)printf("\n");
+	(void)putchar(eol);
 	if (ferror(stdout))
 		err(1, "stdout");
 	needsep = 0;
@@ -537,7 +664,7 @@ outfield(LINE *lp, u_long fieldno, int out_empty)
 
 /*
  * Convert an output list argument "2.1, 1.3, 2.4" into an array of output
- * fields.
+ * fields.  The argument "auto" asks for the list that autolist() makes.
  */
 static void
 fieldarg(char *option)
@@ -545,22 +672,30 @@ fieldarg(char *option)
 	u_long fieldno, filenum;
 	char *end, *token;
 
+	if (strcmp(option, "auto") == 0) {
+		autoflag = 1;
+		return;
+	}
+	if (*option == '\0')
+		errx(1, "invalid file number in field spec: %s", qname(option));
 	while ((token = strsep(&option, ", \t")) != NULL) {
 		if (*token == '\0')
 			continue;
-		if (token[0] == '0')
+		if (strcmp(token, "0") == 0)
 			filenum = fieldno = 0;
 		else if ((token[0] == '1' || token[0] == '2') &&
 		    token[1] == '.') {
 			filenum = token[0] - '0';
-			fieldno = strtol(token + 2, &end, 10);
-			if (*end)
-				errx(1, "malformed -o option field");
-			if (fieldno == 0)
-				errx(1, "field numbers are 1 based");
+			errno = 0;
+			fieldno = strtoul(token + 2, &end, 10);
+			if (token[2] == '\0' || *end != '\0' || errno != 0 ||
+			    fieldno == 0)
+				errx(1, "invalid field number: %s",
+				    qname(token + 2));
 			--fieldno;
 		} else
-			errx(1, "malformed -o option field");
+			errx(1, "invalid file number in field spec: %s",
+			    qname(token));
 		if (olistcnt == olistalloc) {
 			olistalloc += 50;
 			if ((olist = realloc(olist,
@@ -573,6 +708,80 @@ fieldarg(char *option)
 	}
 }
 
+/*
+ * -o auto: the join field, then the other fields of the first line of
+ * file 1 and then those of the first line of file 2 (NULL: the file has no
+ * line).
+ */
+static void
+autolist(LINE *l1, LINE *l2)
+{
+	u_long n, i;
+
+	if (olistcnt != 0)
+		return;
+	olistalloc = 1 + (l1 != NULL ? l1->fieldcnt : 0) +
+	    (l2 != NULL ? l2->fieldcnt : 0);
+	if ((olist = calloc(olistalloc, sizeof(OLIST))) == NULL)
+		err(1, NULL);
+	olistcnt = 1;			/* the join field, 0 */
+	n = l1 != NULL ? l1->fieldcnt : 0;
+	for (i = 0; i < n; i++)
+		if (i != input1.joinf) {
+			olist[olistcnt].filenum = 1;
+			olist[olistcnt++].fieldno = i;
+		}
+	n = l2 != NULL ? l2->fieldcnt : 0;
+	for (i = 0; i < n; i++)
+		if (i != input2.joinf) {
+			olist[olistcnt].filenum = 2;
+			olist[olistcnt++].fieldno = i;
+		}
+}
+
+/*
+ * --header: the first line of each file is a header.  It is written as
+ * a pair of lines that join, and takes no part in the join.
+ */
+static void
+header(INPUT *F1, INPUT *F2)
+{
+	LINE l1, l2;
+	INPUT *F[2];
+	LINE *l[2];
+	char *buf;
+	size_t blen;
+	ssize_t len;
+	int i, have[2];
+
+	F[0] = F1;
+	F[1] = F2;
+	l[0] = &l1;
+	l[1] = &l2;
+	memset(&l1, 0, sizeof(l1));
+	memset(&l2, 0, sizeof(l2));
+	for (i = 0; i < 2; i++) {
+		buf = NULL;
+		blen = 0;
+		have[i] = 0;
+		if ((len = getdelim(&buf, &blen, eol, F[i]->fp)) >= 0) {
+			F[i]->lineno++;
+			parseline(l[i], buf, len);
+			have[i] = 1;
+		}
+		free(buf);
+	}
+	if (autoflag && olistcnt == 0)
+		autolist(have[0] ? &l1 : NULL, have[1] ? &l2 : NULL);
+	if (have[0] || have[1])
+		outtwoline(F1, &l1, F2, &l2);
+}
+
+/*
+ * GNU join (as the original join) takes "-o 1.1 2.1" for "-o 1.1 -o 2.1":
+ * the words after -o that look like a field of file 1 or 2 are more
+ * fields of the list.
+ */
 static void
 obsolete(char **argv)
 {
@@ -581,63 +790,12 @@ obsolete(char **argv)
 
 	while ((ap = *++argv) != NULL) {
 		/* Return if "--". */
-		if (ap[0] == '-' && ap[1] == '-')
+		if (ap[0] == '-' && ap[1] == '-' && ap[2] == '\0')
 			return;
 		/* skip if not an option */
 		if (ap[0] != '-')
 			continue;
-		switch (ap[1]) {
-		case 'a':
-			/*
-			 * The original join allowed "-a", which meant the
-			 * same as -a1 plus -a2.  POSIX 1003.2, Draft 11.2
-			 * only specifies this as "-a 1" and "a -2", so we
-			 * have to use another option flag, one that is
-			 * unlikely to ever be used or accidentally entered
-			 * on the command line.  (Well, we could reallocate
-			 * the argv array, but that hardly seems worthwhile.)
-			 */
-			if (ap[2] == '\0' && (argv[1] == NULL ||
-			    (strcmp(argv[1], "1") != 0 &&
-			    strcmp(argv[1], "2") != 0))) {
-				ap[1] = '\01';
-				warnx("-a option used without an argument; "
-				    "reverting to historical behavior");
-			}
-			break;
-		case 'j':
-			/*
-			 * The original join allowed "-j[12] arg" and "-j arg".
-			 * Convert the former to "-[12] arg".  Don't convert
-			 * the latter since getopt(3) can handle it.
-			 */
-			switch(ap[2]) {
-			case '1':
-				if (ap[3] != '\0')
-					goto jbad;
-				ap[1] = '1';
-				ap[2] = '\0';
-				break;
-			case '2':
-				if (ap[3] != '\0')
-					goto jbad;
-				ap[1] = '2';
-				ap[2] = '\0';
-				break;
-			case '\0':
-				break;
-			default:
-jbad:				errx(1, "illegal option -- %s", ap);
-				usage();
-			}
-			break;
-		case 'o':
-			/*
-			 * The original join allowed "-o arg arg".
-			 * Convert to "-o arg -o arg".
-			 */
-			if (ap[2] != '\0')
-				break;
+		if (ap[1] == 'o' && ap[2] == '\0') {
 			for (p = argv + 2; *p; ++p) {
 				if (p[0][0] == '0' || ((p[0][0] != '1' &&
 				    p[0][0] != '2') || p[0][1] != '.'))
@@ -653,17 +811,104 @@ jbad:				errx(1, "illegal option -- %s", ap);
 				*p = t;
 			}
 			argv = p - 1;
-			break;
 		}
 	}
 }
 
-static void
-usage(void)
+/*
+ * The 1 or 2 that is the file number of an argument of -a or -v.
+ */
+static u_long
+filearg(const char *arg)
 {
-	(void)fprintf(stderr, "%s %s\n%s\n",
+	if (strcmp(arg, "1") == 0)
+		return (1);
+	if (strcmp(arg, "2") == 0)
+		return (2);
+	errx(1, "invalid file number: %s", qname(arg));
+}
+
+/*
+ * The number that is the argument of -1, -2 and -j: 1 or more.
+ */
+static u_long
+fieldnum(const char *arg)
+{
+	char *end;
+	u_long v;
+
+	errno = 0;
+	v = strtoul(arg, &end, 10);
+	if (arg[0] == '\0' || *end != '\0' || errno != 0 || v < 1 ||
+	    strchr(arg, '-') != NULL)
+		errx(1, "invalid field number: %s", qname(arg));
+	return (v);
+}
+
+/*
+ * Set the join field (1 based) of a file.  Two options that name another
+ * field for the same file are an error.
+ */
+static void
+setjoin(INPUT *F, u_long field)
+{
+	if (F->jset && F->joinf != field - 1)
+		errx(1, "incompatible join fields %lu, %lu", F->joinf,
+		    field - 1);
+	F->joinf = field - 1;
+	F->jset = 1;
+}
+
+/*
+ * A name in quotes for a message, as GNU join writes it: the quotation
+ * marks of Unicode in a UTF-8 locale and apostrophes otherwise.
+ */
+static const char *
+qname(const char *name)
+{
+	static char *buf;
+	const char *lq, *rq;
+	size_t len;
+
+	if (strcasecmp(nl_langinfo(CODESET), "UTF-8") == 0) {
+		lq = "\xe2\x80\x98";
+		rq = "\xe2\x80\x99";
+	} else
+		lq = rq = "'";
+	len = strlen(lq) + strlen(name) + strlen(rq) + 1;
+	if ((buf = realloc(buf, len)) == NULL)
+		err(1, NULL);
+	snprintf(buf, len, "%s%s%s", lq, name, rq);
+	return (buf);
+}
+
+/*
+ * Report a wrong command line the way GNU join does and exit with 1.
+ */
+static void
+badopt(const char *fmt, ...)
+{
+	va_list ap;
+
+	if (fmt != NULL) {
+		fprintf(stderr, "%s: ", getprogname());
+		va_start(ap, fmt);
+		vfprintf(stderr, fmt, ap);
+		va_end(ap);
+		fputc('\n', stderr);
+	}
+	fprintf(stderr, "Try '%s --help' for more information.\n",
+	    getprogname());
+	exit(1);
+}
+
+static void
+help(void)
+{
+	(void)printf("%s %s\n%s\n%s\n",
 	    "usage: join [-a fileno | -v fileno ] [-e string] [-1 field]",
 	    "[-2 field]",
-		"            [-o list] [-t char] file1 file2");
-	exit(1);
+	    "            [-i] [-j field] [-o list | auto] [-t char] [-z]",
+	    "            [--check-order | --nocheck-order] [--header] file1 file2");
+	exit(0);
 }
