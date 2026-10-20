@@ -221,6 +221,17 @@ Phase 3 programs (find, sort, grep, xargs, stdbuf, pathchk)
   ``paths must precede expression``, the quoted names in the messages of a
   missing file) and ``-printf`` prints an unknown directive as it is, with a
   warning.
+* xargs: ``--show-limits`` and ``--process-slot-var``. A line that ends with
+  a blank goes on in the next one for ``-L``, and an empty line or one of
+  blanks is no line. With ``-I`` the blanks of a line stay in the argument
+  (only leading ones are dropped) and a line with no argument runs nothing.
+  ``-x`` needs no ``-n``. ``-p`` ends with status 1 if ``/dev/tty`` cannot be
+  opened, and ``-o`` gives status 125 for it (the command ends with a
+  signal), as GNU xargs does. ``-I``, ``-L`` and ``-n`` replace each other
+  with a warning, the last one wins. A backslash at the end of the input is
+  dropped. ``--help`` and the messages (``unmatched single quote``, ``cannot
+  fit single argument``, ``invalid number``, ``Try 'xargs --help'``,
+  ``terminated by signal``) are those of GNU xargs.
 
 Version string
 

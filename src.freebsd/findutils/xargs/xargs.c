@@ -48,9 +48,11 @@
 #include <paths.h>
 #include <regex.h>
 #include <stdbool.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <unistd.h>
 
 #include "credere-version.h"
@@ -59,8 +61,14 @@
 static void	parse_input(FILE *, int, char *[]);
 static void	prerun(int, char *[]);
 static int	prompt(void);
+static char	**slot_environ(int);
 static void	run(char **);
 static void	usage(void);
+static void	usage_help(FILE *, int);
+static void	badopt(const char *, ...);
+static long	optnum(const char *, const char *, long);
+static const char *qname(const char *);
+static void	show_limits(long, long, long, long);
 bool		strnsubst(char **, const char *, const char *, size_t);
 static pid_t	xwait(int block, int *status);
 static void	xexit(const char *, const int);
@@ -81,6 +89,9 @@ static const char *eofstr;
 static long eoflen;
 static int count, insingle, indouble, oflag, pflag, tflag, Rflag, rval, zflag, aflag;
 static int rflag, ran, zdelim;
+static int Lopt, lastblank, sawtok, cont;	/* -L: a logical line */
+static int showlimits;
+static const char *slotvar;
 static size_t cmdmax;
 static int cnt, Iflag, jfound, Lflag, Sflag, wasquoted, xflag;
 static long unsigned int curprocs, maxprocs;
@@ -91,6 +102,9 @@ static volatile int childerr;
 extern char **environ;
 
 #define	VERSION_OPT	(CHAR_MAX + 1)
+#define	HELP_OPT	(CHAR_MAX + 2)
+#define	SHOWLIMITS_OPT	(CHAR_MAX + 3)
+#define	SLOTVAR_OPT	(CHAR_MAX + 4)
 #define	DEFAULT_CMDLINE	(128 * 1024)
 
 static const char *optstr = "+0a:d:E:e::I:i::J:L:l::n:oP:pR:S:s:rtx";
@@ -112,6 +126,9 @@ static const struct option long_options[] =
 	{"null",		no_argument,		NULL,	'0'},
 	{"verbose",		no_argument,		NULL,	't'},
 	{"version",		no_argument,		NULL,	VERSION_OPT},
+	{"help",		no_argument,		NULL,	HELP_OPT},
+	{"show-limits",		no_argument,		NULL,	SHOWLIMITS_OPT},
+	{"process-slot-var",	required_argument,	NULL,	SLOTVAR_OPT},
 
 	{NULL,			no_argument,		NULL,	0},
 };
@@ -119,7 +136,7 @@ static const struct option long_options[] =
 int
 main(int argc, char *argv[])
 {
-	long arg_max;
+	long arg_max, envsize, posix_max, usable;
 	int ch, Jflag, nargs, nflag, nline;
 	size_t linelen;
 	struct rlimit rl;
@@ -150,17 +167,26 @@ main(int argc, char *argv[])
 	nargs = 5000;
 	if ((arg_max = sysconf(_SC_ARG_MAX)) == -1)
 		errx(1, "sysconf(_SC_ARG_MAX) failed");
-	nline = arg_max - 4 * 1024;
+	/*
+	 * The limits as GNU xargs counts them: the room for the arguments
+	 * is ARG_MAX less 2 KiB less the bytes of the environment, which
+	 * the command that xargs runs gets too, so they are taken once
+	 * more for the command line that can be used.
+	 */
+	envsize = 0;
 	while (*ep != NULL) {
 		/* 1 byte for each '\0' */
-		nline -= strlen(*ep++) + 1 + sizeof(*ep);
+		envsize += strlen(*ep++) + 1;
 	}
+	posix_max = arg_max - 2048 - envsize;
+	usable = posix_max - envsize;
+	if (usable <= 0)
+		errx(1, "environment is too large for exec");
 	/*
 	 * The command line that xargs builds is at most 128 KiB, unless -s
 	 * asks for more, as in GNU xargs.
 	 */
-	if (nline > DEFAULT_CMDLINE)
-		nline = DEFAULT_CMDLINE;
+	nline = usable > DEFAULT_CMDLINE ? DEFAULT_CMDLINE : (int)usable;
 	maxprocs = 1;
 	while ((ch = getopt_long(argc, argv, optstr, long_options, NULL)) != -1)
 		switch (ch) {
@@ -168,7 +194,7 @@ main(int argc, char *argv[])
 			/* open with cloexec to not leak it to utility children */
 			inpfile = fopen(optarg, "rbe");
 			if (!inpfile)
-				err(1, "cannot open input file '%s'", optarg);
+				err(1, "Cannot open input file %s", qname(optarg));
 			aflag = 1;
 			break;
 		case 'd':
@@ -188,7 +214,10 @@ main(int argc, char *argv[])
 			else if (strcmp(optarg, "\\\\") == 0)
 				zdelim = '\\';
 			else
-				errx(1, "-d %s: invalid delimiter", optarg);
+				errx(1, "Invalid input delimiter specification "
+				    "%s: the delimiter must be either a single "
+				    "character or an escape sequence starting "
+				    "with \\.", optarg);
 			break;
 		case 'E':
 		case 'e':
@@ -201,6 +230,12 @@ main(int argc, char *argv[])
 			optarg = optarg != NULL ? optarg : "{}";
 			/* FALLTHROUGH */
 		case 'I':
+			if (Lopt) {
+				warnx("warning: options --max-lines and "
+				    "--replace/-I/-i are mutually exclusive, "
+				    "ignoring previous --max-lines value");
+				Lopt = 0;
+			}
 			Jflag = 0;
 			Iflag = 1;
 			Lflag = 1;
@@ -216,23 +251,41 @@ main(int argc, char *argv[])
 			optarg = optarg != NULL ? optarg : "1";
 			/* FALLTHROUGH */
 		case 'L':
-			Lflag = (int)strtonum(optarg, 1, INT_MAX, &errstr);
-			if (errstr)
-				errx(1, "-%c %s: %s", ch, optarg, errstr);
+			if (Iflag) {
+				warnx("warning: options --replace and -L are "
+				    "mutually exclusive, ignoring previous "
+				    "--replace value");
+				Iflag = 0;
+				replstr = NULL;
+			}
+			if (nflag) {
+				warnx("warning: options --max-args and -L are "
+				    "mutually exclusive, ignoring previous "
+				    "--max-args value");
+				nflag = 0;
+				nargs = 5000;
+			}
+			Lflag = (int)optnum(optarg, "-L", 1);
+			Lopt = 1;
 			break;
 		case 'n':
+			if (Lopt) {
+				warnx("warning: options --max-lines and "
+				    "--max-args/-n are mutually exclusive, "
+				    "ignoring previous --max-lines value");
+				Lopt = 0;
+				Lflag = 0;
+			}
 			nflag = 1;
-			nargs = (int)strtonum(optarg, 1, arg_max, &errstr);
-			if (errstr)
-				errx(1, "-%c %s: %s", ch, optarg, errstr);
+			nargs = (int)optnum(optarg, "-n", 1);
+			if (nargs > arg_max)
+				nargs = (int)arg_max;
 			break;
 		case 'o':
 			oflag = 1;
 			break;
 		case 'P':
-			maxprocs = (int)strtonum(optarg, 0, INT_MAX, &errstr);
-			if (errstr)
-				errx(1, "-%c %s: %s", ch, optarg, errstr);
+			maxprocs = (long unsigned int)optnum(optarg, "-P", 0);
 			if (getrlimit(RLIMIT_NPROC, &rl) != 0)
 				errx(1, "getrlimit failed");
 			if (maxprocs == 0 || maxprocs > rl.rlim_cur)
@@ -244,9 +297,11 @@ main(int argc, char *argv[])
 		case 'R':
 			Rflag = (int)strtonum(optarg, INT_MIN, INT_MAX, &errstr);
 			if (errstr)
-				errx(1, "-%c %s: %s", ch, optarg, errstr);
+				badopt("invalid number \"%s\" for -R option",
+				    optarg);
 			if (!Rflag)
-				errx(1, "-%c %s: %s", ch, optarg, "must be non-zero");
+				badopt("value %s for -R option should be "
+				    "non-zero", optarg);
 			break;
 		case 'r':
 			rflag = 1;
@@ -254,12 +309,26 @@ main(int argc, char *argv[])
 		case 'S':
 			Sflag = (int)strtonum(optarg, 0, INT_MAX, &errstr);
 			if (errstr)
-				errx(1, "-%c %s: %s", ch, optarg, errstr);
+				badopt("invalid number \"%s\" for -S option",
+				    optarg);
 			break;
 		case 's':
-			nline = (int)strtonum(optarg, 0, INT_MAX, &errstr);
-			if (errstr)
-				errx(1, "-%c %s: %s", ch, optarg, errstr);
+			nline = (int)optnum(optarg, "-s", 1);
+			break;
+		case SHOWLIMITS_OPT:
+			showlimits = 1;
+			break;
+		case SLOTVAR_OPT:
+			if (strchr(optarg, '=') != NULL)
+				errx(1, "option --process-slot-var may not be "
+				    "set to a value which includes `='");
+			if (optarg[0] == '\0' || unsetenv(optarg) != 0)
+				errx(1, "failed to unset environment variable "
+				    "%s: %s", optarg, strerror(EINVAL));
+			slotvar = optarg;
+			break;
+		case HELP_OPT:
+			usage_help(stdout, 0);
 			break;
 		case 't':
 			tflag = 1;
@@ -275,10 +344,18 @@ main(int argc, char *argv[])
 			exit(0);
 		case '?':
 		default:
-			usage();
+			badopt(NULL);
 	}
 	argc -= optind;
 	argv += optind;
+
+	if (nline > usable) {
+		warnx("value %d for -s option should be <= %ld", nline,
+		    usable);
+		nline = (int)usable;
+	}
+	if (showlimits)
+		show_limits(envsize, posix_max, usable, nline);
 
 	if (!Iflag && Rflag)
 		usage();
@@ -286,8 +363,6 @@ main(int argc, char *argv[])
 		usage();
 	if (Iflag && !Rflag)
 		Rflag = 5;
-	if (xflag && !nflag)
-		usage();
 	if (Iflag || Lflag)
 		xflag = 1;
 	if (replstr != NULL && *replstr == '\0')
@@ -344,7 +419,8 @@ main(int argc, char *argv[])
 	cmdmax = (size_t)nline;
 	nline -= cnt;
 	if (nline <= 0)
-		errx(1, "insufficient space for command");
+		errx(1, "cannot fit single argument within argument list size "
+		    "limit");
 
 	if ((bbp = malloc((size_t)(nline + 1))) == NULL)
 		errx(1, "malloc failed");
@@ -380,6 +456,10 @@ parse_input(FILE *inp, int argc, char *argv[])
 		/* Quotes escape tabs and spaces. */
 		if (insingle || indouble || zflag)
 			goto addch;
+		/* With -I a line is one argument, and the blanks stay. */
+		if (Iflag && (p != argp || wasquoted))
+			goto addch;
+		lastblank = 1;
 		goto arg2;
 	case '\0':
 		if (zflag) {
@@ -395,11 +475,23 @@ parse_input(FILE *inp, int argc, char *argv[])
 	case '\n':
 		if (zflag)
 			goto addch;
-		count++;	    /* Indicate end-of-line (used by -L) */
+		/*
+		 * Indicate end-of-line (used by -L).  An empty line is none,
+		 * and a line that ends with a blank goes on in the next
+		 * line.
+		 */
+		if (sawtok) {
+			cont = Lopt && lastblank;
+			if (!cont)
+				count++;
+		}
+		sawtok = lastblank = 0;
 
 		/* Quotes do not escape newlines. */
 arg1:		if (insingle || indouble) {
-			warnx("unterminated quote");
+			warnx("unmatched %s quote; by default quotes are "
+			    "special to xargs unless you use the -0 option",
+			    insingle ? "single" : "double");
 			xexit(*av, 1);
 		}
 arg2:
@@ -455,14 +547,16 @@ arg2:
 		if (xp == endxp || p > ebp || ch == EOF ||
 		    (Lflag > 0 && Lflag <= count && xflag) || foundeof) {
 			if (xflag && xp != endxp && p > ebp) {
-				warnx("insufficient space for arguments");
+				warnx("argument list too long");
 				xexit(*av, 1);
 			}
 			if (jfound) {
 				for (avj = argv; *avj; avj++)
 					*xp++ = *avj;
 			}
-			prerun(argc, av);
+			/* with -I a line without an argument is no command */
+			if (!(Iflag && xp == bxp))
+				prerun(argc, av);
 			if (ch == EOF || foundeof) {
 				waitchildren(*av, 1);
 				exit(rval);
@@ -479,24 +573,32 @@ arg2:
 			goto addch;
 		insingle = !insingle;
 		wasquoted = 1;
+		sawtok = 1;
+		lastblank = 0;
 		break;
 	case '"':
 		if (insingle || zflag)
 			goto addch;
 		indouble = !indouble;
 		wasquoted = 1;
+		sawtok = 1;
+		lastblank = 0;
 		break;
 	case '\\':
 		if (zflag)
 			goto addch;
-		/* Backslash escapes anything, is escaped by quotes. */
-		if (!insingle && !indouble && (ch = getc(inp)) == EOF) {
-			warnx("backslash at EOF");
-			xexit(*av, 1);
-		}
+		/*
+		 * Backslash escapes anything, is escaped by quotes.  At the
+		 * end of the input it is dropped (the next read ends the
+		 * input).
+		 */
+		if (!insingle && !indouble && (ch = getc(inp)) == EOF)
+			break;
 		/* FALLTHROUGH */
 	default:
-addch:		if (p < ebp) {
+addch:		sawtok = 1;
+		lastblank = 0;
+		if (p < ebp) {
 			*p++ = ch;
 			break;
 		}
@@ -508,7 +610,7 @@ addch:		if (p < ebp) {
 		}
 		/* Didn't hit argument limit, so if xflag object. */
 		if (xflag) {
-			warnx("insufficient space for arguments");
+			warnx("argument list too long");
 			xexit(*av, 1);
 		}
 
@@ -623,7 +725,7 @@ run(char **argv)
 {
 	pid_t pid;
 	int fd;
-	char **avec;
+	char **avec, **envp;
 
 	ran = 1;
 	/*
@@ -638,26 +740,26 @@ run(char **argv)
 		/*
 		 * If the user has asked to be prompted, do so.
 		 */
-		if (pflag)
+		if (pflag) {
 			/*
 			 * If they asked not to exec, return without execution
-			 * but if they asked to, go to the execution.  If we
-			 * could not open their tty, break the switch and drop
-			 * back to -t behaviour.
+			 * but if they asked to, go to the execution.  A tty
+			 * that cannot be opened ends xargs, as in GNU xargs.
 			 */
-			switch (prompt()) {
-			case 0:
-				return;
-			case 1:
+			if (prompt())
 				goto exec;
-			case 2:
-				break;
-			}
+			return;
+		}
 		(void)fprintf(stderr, "\n");
 		(void)fflush(stderr);
 	}
 exec:
 	childerr = 0;
+	envp = NULL;
+	if (slotvar != NULL) {
+		/* the number of the slot that pids_add() is going to take */
+		envp = slot_environ(findfreeslot());
+	}
 	switch (pid = vfork()) {
 	case -1:
 		warn("vfork");
@@ -665,8 +767,18 @@ exec:
 		break;
 	case 0:
 		if (oflag) {
-			if ((fd = open(_PATH_TTY, O_RDONLY)) == -1)
-				err(1, "can't open /dev/tty");
+			if ((fd = open(_PATH_TTY, O_RDONLY)) == -1) {
+				/*
+				 * As GNU xargs ends the command, with a
+				 * signal: xargs reports it and ends with
+				 * status 125.
+				 */
+				dprintf(STDERR_FILENO, "%s: '%s': %s\n",
+				    getprogname(), _PATH_TTY,
+				    strerror(errno));
+				signal(SIGABRT, SIG_DFL);
+				abort();
+			}
 		} else if (aflag) {
 			/* don't redirect anything by default for -a */
 			fd = -1;
@@ -678,10 +790,14 @@ exec:
 				err(1, "can't dup2 to stdin");
 			close(fd);
 		}
-		execvp(argv[0], argv);
+		if (envp != NULL)
+			execvpe(argv[0], argv, envp);
+		else
+			execvp(argv[0], argv);
 		childerr = errno;
 		_exit(1);
 	}
+	free(envp);
 	pids_add(pid);
 	waitchildren(*argv, 0);
 }
@@ -741,7 +857,7 @@ waitchildren(const char *name, int waitall)
 		} else if (WIFSIGNALED(status)) {
 			waitall = 1;
 			cause_exit = 125;
-			warnx("%s: terminated with signal %d; aborting",
+			warnx("%s: terminated by signal %d",
 			    name, WTERMSIG(status));
 		} else if (WEXITSTATUS(status) == 255) {
 			waitall = 1;
@@ -839,6 +955,30 @@ clearslot(int slot)
 /*
  * Prompt the user about running a command.
  */
+/*
+ * The environment for a command that --process-slot-var gives the number
+ * of its slot, in the variable that the option names.
+ */
+static char **
+slot_environ(int slot)
+{
+	char **envp, **e;
+	size_t n, len;
+
+	for (n = 0; environ[n] != NULL; n++)
+		;
+	if ((envp = calloc(n + 2, sizeof(*envp))) == NULL)
+		errx(1, "malloc failed");
+	len = strlen(slotvar);
+	for (n = 0, e = environ; *e != NULL; e++)
+		if (strncmp(*e, slotvar, len) != 0 || (*e)[len] != '=')
+			envp[n++] = *e;
+	/* the string stays with the process: leaked on purpose, it is small */
+	if (asprintf(&envp[n], "%s=%d", slotvar, slot) < 0)
+		errx(1, "malloc failed");
+	return (envp);
+}
+
 static int
 prompt(void)
 {
@@ -849,11 +989,12 @@ prompt(void)
 	FILE *ttyfp;
 
 	if ((ttyfp = fopen(_PATH_TTY, "r")) == NULL)
-		return (2);	/* Indicate that the TTY failed to open. */
+		err(1, "failed to open /dev/tty for reading");
 	(void)fprintf(stderr, "?...");
 	(void)fflush(stderr);
-	if (getline(&response, &rsize, ttyfp) < 0 ||
-	    regcomp(&cre, nl_langinfo(YESEXPR), REG_EXTENDED) != 0) {
+	if (getline(&response, &rsize, ttyfp) < 0)
+		errx(1, "Failed to read from stdin");
+	if (regcomp(&cre, nl_langinfo(YESEXPR), REG_EXTENDED) != 0) {
 		(void)fclose(ttyfp);
 		return (0);
 	}
@@ -864,13 +1005,106 @@ prompt(void)
 	return (match == 0);
 }
 
+/*
+ * Prints the usage, on standard output for --help and on standard error
+ * otherwise, and exits with status.
+ */
+static void
+usage_help(FILE *fp, int status)
+{
+
+	fprintf(fp,
+"usage: xargs [-0opt] [-E eofstr] [-I replstr [-R replacements] [-S replsize]]\n"
+"             [-J replstr] [-L number] [-n number [-x]] [-P maxprocs]\n"
+"             [-s size] [--process-slot-var name] [--show-limits]\n"
+"             [utility [argument ...]]\n");
+	exit(status);
+}
+
+/*
+ * Reports a wrong option the way GNU xargs does: the message, if there is
+ * one, and a pointer to --help.  Status 1.
+ */
+static void
+badopt(const char *fmt, ...)
+{
+	va_list ap;
+
+	if (fmt != NULL) {
+		fprintf(stderr, "%s: ", getprogname());
+		va_start(ap, fmt);
+		vfprintf(stderr, fmt, ap);
+		va_end(ap);
+		fputc('\n', stderr);
+	}
+	fprintf(stderr, "Try '%s --help' for more information.\n",
+	    getprogname());
+	exit(1);
+}
+
 static void
 usage(void)
 {
 
-	fprintf(stderr,
-"usage: xargs [-0opt] [-E eofstr] [-I replstr [-R replacements] [-S replsize]]\n"
-"             [-J replstr] [-L number] [-n number [-x]] [-P maxprocs]\n"
-"             [-s size] [utility [argument ...]]\n");
-	exit(1);
+	badopt(NULL);
+}
+
+/*
+ * The number that the option opt has as argument, at least min.
+ */
+static long
+optnum(const char *arg, const char *opt, long min)
+{
+	char *end;
+	long v;
+
+	errno = 0;
+	v = strtol(arg, &end, 10);
+	if (arg[0] == '\0' || *end != '\0' || errno == ERANGE)
+		badopt("invalid number \"%s\" for %s option", arg, opt);
+	if (v < min)
+		badopt("value %s for %s option should be >= %ld", arg, opt,
+		    min);
+	return (v);
+}
+
+/*
+ * A name in quotes for a message, as GNU xargs writes it: the quotation
+ * marks of Unicode in a UTF-8 locale and apostrophes otherwise.
+ */
+static const char *
+qname(const char *name)
+{
+	static char *buf;
+	const char *lq, *rq;
+	size_t len;
+
+	if (strcasecmp(nl_langinfo(CODESET), "UTF-8") == 0) {
+		lq = "\xe2\x80\x98";
+		rq = "\xe2\x80\x99";
+	} else
+		lq = rq = "'";
+	len = strlen(lq) + strlen(name) + strlen(rq) + 1;
+	if ((buf = realloc(buf, len)) == NULL)
+		errx(1, "malloc failed");
+	snprintf(buf, len, "%s%s%s", lq, name, rq);
+	return (buf);
+}
+
+/*
+ * --show-limits: what GNU xargs prints to standard error before it
+ * starts.
+ */
+static void
+show_limits(long envsize, long posix_max, long usable, long bufsize)
+{
+
+	fprintf(stderr, "Your environment variables take up %ld bytes\n"
+	    "POSIX upper limit on argument length (this system): %ld\n"
+	    "POSIX smallest allowable upper limit on argument length "
+	    "(all systems): 4096\n"
+	    "Maximum length of command we could actually use: %ld\n"
+	    "Size of command buffer we are actually using: %ld\n"
+	    "Maximum parallelism (--max-procs must be no greater): %d\n",
+	    envsize, posix_max, usable, bufsize, INT_MAX);
 }

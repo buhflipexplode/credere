@@ -54,6 +54,8 @@
 .Oc
 .Op Fl P Ar maxprocs
 .Op Fl s Ar size
+.Op Fl -process-slot-var Ar name
+.Op Fl -show-limits
 .Op Ar utility Op Ar argument ...
 .Sh DESCRIPTION
 The
@@ -176,6 +178,9 @@ If EOF is reached and fewer lines have been read than
 then
 .Ar utility
 will be called with the available lines.
+An empty line, or one of blanks only, is no line.
+A line that ends with a blank (a space or a tab) is joined to the next
+one: both count as one line.
 .It Fl n Ar number , Fl -max-args= Ns Ar number
 Set the maximum number of arguments taken from standard input for each
 invocation of
@@ -202,6 +207,13 @@ in the child process before executing the command.
 This is useful if you want
 .Nm
 to run an interactive application.
+If the terminal cannot be opened, the
+.Ar utility
+ends with a signal, which
+.Nm
+reports, and
+.Nm
+exits with a value of 125.
 .It Fl P Ar maxprocs , Fl -max-procs= Ns Ar maxprocs
 Parallel mode: run at most
 .Ar maxprocs
@@ -221,7 +233,33 @@ An affirmative response,
 in the POSIX locale,
 causes the command to be executed, any other response causes it to be
 skipped.
-No commands are executed if the process is not attached to a terminal.
+If the terminal
+.Pq Pa /dev/tty
+cannot be opened,
+.Nm
+reports it and exits with a value of 1.
+.It Fl -process-slot-var Ns = Ns Ar name
+Set the environment variable
+.Ar name
+in each
+.Ar utility
+that runs to the number of its slot, a number from 0 up to one less than
+the number of processes that
+.Fl P
+allows.
+A slot is free again when its process has ended, and the lowest free slot
+is used.
+The variable is removed from the environment of
+.Nm
+itself.
+.It Fl -show-limits
+Write the limits of the size of the command line to standard error before
+.Nm
+starts: the room that the environment takes, the limit that the system
+sets, and the size that
+.Nm
+uses (see
+.Fl s ) .
 .It Fl r , Fl -no-run-if-empty
 Compatibility with GNU
 .Nm .
