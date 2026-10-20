@@ -150,7 +150,21 @@ GNU compatible) 2.6.0-FreeBSD``, ``sort 2.3-FreeBSD``, ``awk version
 
 ``--version`` is meant for a person and for a check that a program is the
 right one. A script that tests the output for the word ``GNU`` does not find
-it; Curve's build scripts do not test for it.
+it. Of the scripts that read the output, in the sources that Curve builds:
+
+* The ``configure`` scripts of autoconf (``AC_PROG_GREP`` and the like) take
+  a ``grep`` whose ``--version`` has the word ``GNU`` at once, and test any
+  other with a line of 20 KB that ``-e 'GREP$'`` has to find. The earlier
+  line of ``grep`` (``BSD grep, GNU compatible``) was taken at once; this
+  line is tested, and ``grep`` passes the test.
+* ``version-check.sh`` of Linux From Scratch takes the first number of the
+  line, ``15.1.2``, which satisfies every minimum it names. ``sort`` gave
+  ``2.3`` before and did not satisfy the minimum for Coreutils. Its test
+  that ``awk`` is GNU Awk fails, as it did.
+* The ``pot-update`` rule of the ``po`` directories of gettext tests ``find
+  --version`` for ``GNU`` and uses ``grep`` when it is not found; the maintainer
+  targets of ``maint.mk`` (``syntax-check``) test ``$(AWK) --version`` the
+  same way. No build uses them.
 
 ``include/credere-version.h`` holds the one function-like macro that prints
 the line. It is new and 0BSD.
