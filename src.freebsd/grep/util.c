@@ -201,9 +201,14 @@ grep_tree(char **argv)
 
 			if (ok && procfile(path))
 				matched = true;
+			if (matched && qflag) {
+				errno = 0;
+				goto done;
+			}
 			break;
 		}
 	}
+done:
 	if (errno != 0)
 		err(2, "fts_read");
 
@@ -347,9 +352,20 @@ procfile(const char *fn)
 		f = grep_open(fn);
 	}
 	if (f == NULL) {
+		int e = errno;
+
 		file_err = true;
 		if (!sflag)
 			warn("%s", fn);
+		/* A directory counts as a file without a line, as in GNU grep. */
+		if (e == EISDIR && !qflag) {
+			if (cflag && !lflag && !Lflag) {
+				if (!hflag)
+					printf("%s%c", fn, nullflag ? 0 : ':');
+				printf("0\n");
+			} else if (Lflag)
+				printf("%s%c", fn, nullflag ? 0 : '\n');
+		}
 		return (false);
 	}
 
@@ -367,8 +383,9 @@ procfile(const char *fn)
 	pc.cntlines = false;
 	memset(&mc, 0, sizeof(mc));
 	mc.printmatch = true;
+	/* -v -o selects lines, and there is no match in them to print */
 	if ((pc.binary && binbehave == BINFILE_BIN) || cflag || qflag ||
-	    lflag || Lflag)
+	    lflag || Lflag || (oflag && vflag))
 		mc.printmatch = false;
 	if (mc.printmatch && (Aflag != 0 || Bflag != 0 || ctxflag))
 		mc.doctx = true;
@@ -471,9 +488,10 @@ procfile(const char *fn)
 		clearqueue();
 	grep_close(f);
 
-	if (cflag && !qflag) {
+	/* -l and -L take the place of -c */
+	if (cflag && !qflag && !lflag && !Lflag) {
 		if (!hflag)
-			printf("%s:", pc.ln.file);
+			printf("%s%c", pc.ln.file, nullflag ? 0 : ':');
 		printf("%u\n", lines);
 	}
 	if (lflag && !qflag && lines != 0)
@@ -547,6 +565,11 @@ litexec(const struct pat *pat, const char *string, size_t nmatch,
 	idx = 0;
 	ofs = pmatch[0].rm_so;
 	stringlen = pmatch[0].rm_eo;
+	/* The empty pattern (-w only; otherwise it is never searched) */
+	if (pat->len == 0 && nmatch > 0 && ofs <= stringlen) {
+		pmatch[0].rm_so = pmatch[0].rm_eo = ofs;
+		return (0);
+	}
 	if (ofs >= stringlen)
 		return (REG_NOMATCH);
 	for (n = 0; ofs < stringlen;) {
@@ -624,9 +647,10 @@ procline(struct parsec *pc)
 	int r = 0, leflags = eflags;
 	size_t startm = 0, matchidx;
 	unsigned int retry;
-	bool lastmatched, matched;
+	bool all, lastmatched, matched;
 
 	matchidx = pc->matchidx;
+	all = false;
 
 	/* Null pattern shortcuts. */
 	if (matchall) {
@@ -635,7 +659,10 @@ procline(struct parsec *pc)
 			return (true);
 		} else if (!wflag && !xflag) {
 			/* Matches every line (no -w or -x). */
-			return (true);
+			if (patterns == 0 || (!oflag && color == NULL))
+				return (true);
+			/* The other patterns give what -o and --color show. */
+			all = true;
 		}
 
 		/*
@@ -787,7 +814,7 @@ procline(struct parsec *pc)
 
 	/* Reflect the new matchidx in the context */
 	pc->matchidx = matchidx;
-	return matched;
+	return matched || all;
 }
 
 /*
@@ -914,7 +941,7 @@ printline(struct parsec *pc, int sep, size_t *last_out)
 	terminated = true;
 
 	/* If matchall, everything matches but don't actually print for -o */
-	if (oflag && matchall)
+	if (oflag && matchall && pc->matchidx == 0)
 		return (terminated);
 
 	matchidx = pc->matchidx;

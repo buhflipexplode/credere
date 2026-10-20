@@ -197,6 +197,16 @@ Phase 3 programs (find, sort, grep, xargs, stdbuf, pathchk)
   ``-S`` the limit is the size of the command line (128 KiB unless ``-s``
   gives another size), as in GNU xargs; ``-S`` still sets an explicit limit.
   The messages are ``argument line too long`` and ``command too long``.
+* grep: the empty pattern (``-e ''``) with ``-w`` matches where no word
+  character is on either side, and with ``-v -c`` and no ``-w`` or ``-x``
+  (or an empty ``-f`` file) ends at once with status 1 and no count, as GNU
+  grep does. ``-c`` gives way to ``-l`` and ``-L``, ``-v -o`` prints
+  nothing, ``-m 0`` reads nothing, ``-q`` stops at the first match, and
+  ``-o`` and ``--color`` show the matches of the other patterns when an
+  empty pattern is given. A directory is an error (``grep: d: Is a
+  directory``, status 2, no message with ``-s``) and counts as a file with no
+  line. The messages for ``-d``, ``-A``, ``-C`` and ``-m`` with a bad
+  argument and the usage text for a bad option are those of GNU grep.
 
 Version string
 

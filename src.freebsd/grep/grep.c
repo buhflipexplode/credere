@@ -142,16 +142,29 @@ static inline const char	*init_color(const char *);
 bool	 file_err;	/* file reading error */
 
 /*
- * Prints usage information and returns 2.
+ * Prints the pointer to --help, in the words of GNU grep, and exits with
+ * status.
  */
 static void
-usage(void)
+usage(int status)
 {
-	fprintf(stderr, errstr[3], getprogname());
-	fprintf(stderr, "%s", errstr[4]);
-	fprintf(stderr, "%s", errstr[5]);
-	fprintf(stderr, "%s", errstr[6]);
-	exit(2);
+	fprintf(stderr, "Usage: %s [OPTION]... PATTERNS [FILE]...\n"
+	    "Try '%s --help' for more information.\n",
+	    getprogname(), getprogname());
+	exit(status);
+}
+
+/*
+ * Prints the summary of the options (--help) on standard output.
+ */
+static void
+help(void)
+{
+	printf(errstr[3], getprogname());
+	printf("%s", errstr[4]);
+	printf("%s", errstr[5]);
+	printf("%s", errstr[6]);
+	exit(0);
 }
 
 static const char	*optstr = "0123456789A:B:C:D:EFGHILOSRUVabcd:e:f:hilm:nopqrsuvwxyzTZ";
@@ -208,6 +221,8 @@ static const struct option long_options[] =
 	{NULL,			no_argument,		NULL, 0}
 };
 
+static void store_pattern(char *pat, size_t len);
+
 /*
  * Adds a searching pattern to the internal array.
  */
@@ -220,6 +235,13 @@ add_pattern(char *pat, size_t len)
 		matchall = true;
 		return;
 	}
+	store_pattern(pat, len);
+}
+
+static void
+store_pattern(char *pat, size_t len)
+{
+
 	/* Increase size if necessary */
 	if (patterns == pattern_sz) {
 		pattern_sz *= 2;
@@ -414,15 +436,13 @@ main(int argc, char *argv[])
 		case 'B':
 			errno = 0;
 			l = strtoll(optarg, &ep, 10);
-			if (errno == ERANGE || errno == EINVAL)
-				err(2, NULL);
-			else if (ep[0] != '\0') {
-				errno = EINVAL;
-				err(2, NULL);
-			} else if (l < 0) {
-				errno = EINVAL;
-				err(2, "context argument must be non-negative");
-			}
+			if (errno == ERANGE) {
+				/* as large as can be: all of the lines */
+				l = LLONG_MAX;
+			} else if (errno == EINVAL || ep[0] != '\0' ||
+			    ep == optarg || l < 0)
+				errx(2, "%s: invalid context length argument",
+				    optarg);
 
 			ctxflag = true;
 			if (c == 'A')
@@ -447,7 +467,7 @@ main(int argc, char *argv[])
 			else if (strcasecmp(optarg, "read") == 0)
 				devbehave = DEV_READ;
 			else
-				errx(2, errstr[2], "--devices");
+				errx(2, "unknown devices method");
 			break;
 		case 'd':
 			if (strcasecmp("recurse", optarg) == 0) {
@@ -457,8 +477,13 @@ main(int argc, char *argv[])
 				dirbehave = DIR_SKIP;
 			else if (strcasecmp("read", optarg) == 0)
 				dirbehave = DIR_READ;
-			else
-				errx(2, errstr[2], "--directories");
+			else {
+				fprintf(stderr, "%s: invalid argument '%s' "
+				    "for '--directories'\nValid arguments "
+				    "are:\n  - 'read'\n  - 'recurse'\n"
+				    "  - 'skip'\n", getprogname(), optarg);
+				usage(1);
+			}
 			break;
 		case 'E':
 			grepbehave = GREP_EXTENDED;
@@ -510,13 +535,11 @@ main(int argc, char *argv[])
 			mflag = true;
 			errno = 0;
 			mlimit = mcount = strtoll(optarg, &ep, 10);
-			if (((errno == ERANGE) && (mcount == LLONG_MAX)) ||
-			    ((errno == EINVAL) && (mcount == 0)))
-				err(2, NULL);
-			else if (ep[0] != '\0') {
-				errno = EINVAL;
-				err(2, NULL);
-			}
+			if (errno == EINVAL || ep[0] != '\0' || ep == optarg)
+				errx(2, "invalid max count");
+			/* a negative count is no limit, as in GNU grep */
+			if (mlimit < 0)
+				mflag = false;
 			break;
 		case 'n':
 			nflag = true;
@@ -639,8 +662,10 @@ main(int argc, char *argv[])
 			add_dpattern(optarg, EXCL_PAT);
 			break;
 		case HELP_OPT:
+			help();
+			break;
 		default:
-			usage();
+			usage(2);
 		}
 		lastc = c;
 		newarg = optind != prevoptind;
@@ -653,9 +678,19 @@ main(int argc, char *argv[])
 	if (wflag && xflag)
 		wflag = false;
 
+	/*
+	 * With -w the empty pattern does not match every line: it matches
+	 * where no word character is on either side, so it is a pattern
+	 * like the others.
+	 */
+	if (matchall && wflag) {
+		matchall = false;
+		store_pattern("", 0);
+	}
+
 	/* Fail if we don't have any pattern */
 	if (aargc == 0 && needpattern)
-		usage();
+		usage(2);
 
 	/* Process patterns from command line */
 	if (aargc != 0 && needpattern) {
@@ -692,7 +727,7 @@ main(int argc, char *argv[])
 		break;
 	default:
 		/* NOTREACHED */
-		usage();
+		usage(2);
 	}
 
 	r_pattern = grep_calloc(patterns, sizeof(*r_pattern));
@@ -713,6 +748,18 @@ main(int argc, char *argv[])
 		}
 	}
 
+	/*
+	 * Nothing can be selected when there is no pattern at all (an empty
+	 * file for -f) or, with -v, only the empty pattern, which matches
+	 * every line, or when -m asks for no line.  As GNU grep does, end
+	 * here: no file is read and -c prints no count.  -L still lists the
+	 * files.
+	 */
+	if (!Lflag && ((!vflag && patterns == 0 && !matchall) ||
+	    (vflag && patterns == 0 && matchall && !xflag) ||
+	    (mflag && mlimit == 0)))
+		exit(1);
+
 	if (lbflag)
 		setlinebuf(stdout);
 
@@ -722,9 +769,8 @@ main(int argc, char *argv[])
 	initqueue();
 
 	if (aargc == 0 && dirbehave != DIR_RECURSE)
-		exit(!procfile("-"));
-
-	if (dirbehave == DIR_RECURSE)
+		matched = procfile("-");
+	else if (dirbehave == DIR_RECURSE)
 		matched = grep_tree(aargv);
 	else
 		for (matched = false; aargc--; ++aargv) {
@@ -732,6 +778,9 @@ main(int argc, char *argv[])
 				continue;
 			if (procfile(*aargv))
 				matched = true;
+			/* -q ends with the first match, with no look at the rest */
+			if (matched && qflag)
+				break;
 		}
 
 	/*
